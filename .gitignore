@@ -1,0 +1,34 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+*.tfplan
+plan.txt
+
+# Secrets / local settings
+.env
+.env.*
+!.env.example
+local.settings.json
+
+# Node
+node_modules/
+dist/
+*.zip
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store
+
+# Terraform build artifacts
+infra/aws/build/
+
+# Course material (not part of the project)
+*.pdf

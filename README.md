@@ -1,0 +1,200 @@
+# 📚 Book Tracker — a multi-cloud reading tracker (Azure + AWS)
+
+Users sign in with **Microsoft Entra ID**, add the books they are reading, update their
+reading progress, and **upload a photo of a page they liked**. The upload lands in a private
+**AWS S3** bucket, which **triggers an AWS Lambda** that extracts the text with Amazon
+Rekognition and calls back the **Azure API**, which stores the quote in **Cosmos DB**.
+
+> 🎬 **Demo video:** _TODO – add YouTube (unlisted) / Drive link_
+> 🌐 **Live URL:** _TODO – `https://<name>.azurestaticapps.net` (destroyed after the recording)_
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  user([Browser])
+
+  subgraph Google
+    ga[Google Analytics 4<br/>custom events]
+  end
+
+  subgraph Azure
+    entra[Microsoft Entra ID<br/>SPA + API app registrations]
+    swa[Static Web Apps<br/>React front end]
+    func[Azure Functions<br/>Flex Consumption API]
+    cosmos[(Cosmos DB<br/>free tier)]
+    kv[Key Vault]
+    appi[App Insights]
+  end
+
+  subgraph AWS
+    s3[(S3 private bucket<br/>uploads/)]
+    lambda[Lambda quote-ocr<br/>S3 ObjectCreated trigger]
+    rek[Rekognition<br/>DetectText]
+    ssm[SSM Parameter Store<br/>SecureString]
+  end
+
+  user -- sign-in --> entra
+  user -- static files --> swa
+  user -- gtag events --> ga
+  user -- "REST + Bearer token" --> func
+  func -- managed identity --> cosmos
+  func -- "KV references (managed identity)" --> kv
+  func -- "presigned PUT/GET URLs" --> s3
+  user -- "PUT photo (presigned)" --> s3
+  s3 -- "ObjectCreated event" --> lambda
+  lambda --> rek
+  lambda -- read HMAC key --> ssm
+  lambda -- "HMAC-signed webhook" --> func
+  func -.-> appi
+```
+
+### Upload flow (cross-cloud, both directions)
+
+1. Front end → **Azure API** `POST /books/{id}/quotes/upload-url` (Entra token validated).
+2. API creates a `processing` quote in **Cosmos DB** and returns an **S3 presigned PUT URL** (5 min).
+3. Browser uploads the photo **directly to the private S3 bucket** (AWS).
+4. `s3:ObjectCreated` **event triggers the Lambda** (not HTTP).
+5. Lambda runs **Rekognition DetectText**, then calls the Azure webhook
+   `POST /api/internal/quotes/processed`, signed with **HMAC-SHA256** + timestamp (replay protection).
+6. API verifies the signature and marks the quote `ready` with the extracted text; the UI polls and shows it.
+
+## Which component runs where, and why
+
+| Component | Cloud | Service | Why |
+|---|---|---|---|
+| Web interface | Azure | Static Web Apps (Free) | Free static hosting + global CDN, simple deploy from GitHub Actions |
+| Backend API | Azure | Azure Functions, Flex Consumption (Node 22) | Scales to zero, monthly free grant, native managed identity for Key Vault and Cosmos |
+| Database | Azure | Cosmos DB for NoSQL (free tier, 1000 RU/s cap) | Free forever tier; **keyless** — local auth disabled, Entra RBAC only |
+| Authentication | Azure | Microsoft Entra ID (SPA + API app registrations) | Required; API validates v2 access tokens (signature/JWKS, `iss`, `aud`, `exp`, `scp`) |
+| Secrets (Azure side) | Azure | Key Vault (RBAC) | App settings only contain `@Microsoft.KeyVault(...)` references |
+| Object storage | AWS | S3 (private, Block Public Access, SSE) | Cheap durable storage + native event notifications; only presigned URLs are used |
+| Event-driven function | AWS | Lambda (Python 3.12), S3 `ObjectCreated` trigger | Required non-HTTP trigger; pairs naturally with S3 and Rekognition |
+| OCR | AWS | Rekognition DetectText | Fully managed, pay-per-image, called with an IAM role (no keys) |
+| Secrets (AWS side) | AWS | SSM Parameter Store SecureString | Free (vs. Secrets Manager $0.40/secret/month), KMS-encrypted |
+| Analytics | Google | GA4 (gtag.js) | Required; custom events below |
+| Observability | Azure | Application Insights + Log Analytics (0.5 GB/day cap) | Free 5 GB/month |
+
+**GA4 events:** `login`, `add_book`, `update_progress` (`percent`), **`upload_quote`** (`book_title`, `file_kb`).
+
+## Security & secrets
+
+- **No secrets in code, repo, or plain app settings.**
+  - AWS presigner access key + webhook HMAC key → **Azure Key Vault**, referenced by the Function App and resolved via its **managed identity**.
+  - Webhook HMAC key on the AWS side → **SSM Parameter Store SecureString**, read by the Lambda's IAM role.
+  - Cosmos DB and the Functions storage account use **managed identity** (no connection strings / keys).
+  - The SWA deployment token is fetched at deploy time with `az` and masked — never stored in GitHub.
+- **CI/CD uses OIDC** on both clouds (federated credentials on Azure, IAM OIDC provider + role on AWS); there are **no cloud credentials in GitHub secrets**.
+- Every pull request runs **gitleaks** over the full git history.
+- Per-user data isolation: Cosmos partition key is the Entra `oid`; every query is scoped to it.
+- The presigner IAM user can only `PutObject`/`GetObject` under `uploads/` of one bucket.
+- Note: Terraform state contains the generated secrets — both state backends are private, encrypted, versioned and only reachable by the pipeline identity / owners.
+
+## Repository layout
+
+```
+frontend/              React + Vite, MSAL.js (Entra sign-in), GA4
+api/                   Azure Functions (Node 22): books, quotes, webhook + tests
+lambda/quote-ocr/      AWS Lambda (Python): Rekognition OCR + signed webhook + tests
+infra/bootstrap/       one-time: remote state backends + GitHub OIDC on both clouds (local state)
+infra/aws/             S3, Lambda, S3 trigger, SSM, IAM, AWS budget       (state: S3)
+infra/azure/           SWA, Functions, Cosmos, Key Vault, Entra apps, App Insights, Azure budget (state: Azure Blob)
+scripts/tf.sh          init (remote backend) + validate + plan/apply/destroy
+.github/workflows/     pr.yml (checks + plan), deploy.yml (apply + deploy), destroy.yml (manual)
+```
+
+## CI/CD
+
+| Trigger | Workflow | What happens |
+|---|---|---|
+| Pull request → `main` | `pr.yml` | API lint + tests, front-end build, Lambda tests, gitleaks, `terraform fmt`, `validate`, **`plan` for AWS and Azure posted as a PR comment** |
+| Merge / push to `main` | `deploy.yml` | `terraform apply` AWS → Azure, deploy API to Functions, build + deploy front end to SWA |
+| Manual | `destroy.yml` | `terraform destroy` Azure → AWS (type `destroy` to confirm) |
+
+## How to deploy
+
+### Prerequisites
+Azure subscription (Azure for Students), AWS account, GitHub repo, Terraform ≥ 1.10, Azure CLI, AWS CLI.
+**Create a USD 5 budget alert on both accounts first.**
+
+### 1. Bootstrap (once, from a laptop)
+```bash
+az login && aws configure   # your own admin identities
+cd infra/bootstrap
+cp terraform.tfvars.example terraform.tfvars   # fill in (git-ignored)
+terraform init && terraform apply
+terraform output github_variables
+```
+
+### 2. GitHub configuration
+- **Settings → Secrets and variables → Actions → Variables**: add every key printed by `github_variables`, plus:
+  - `BUDGET_EMAIL` — where budget alerts go
+  - `GA_MEASUREMENT_ID` — `G-XXXXXXXXXX`
+  - `CORS_ALLOWED_ORIGINS` — after the first deploy: `["https://<swa-host>","http://localhost:5173"]`
+  - `CREATE_AZURE_BUDGET` — `false` only if your subscription type rejects budgets via API
+- **Settings → Environments**: create `production`.
+- **Settings → Branches**: protect `main` (require PR + passing checks).
+
+### 3. First deploy
+Push to `main` (or run **Deploy** manually). The workflow summary shows the site URL.
+Then set `CORS_ALLOWED_ORIGINS` with that URL and re-run **Deploy** once so S3 accepts browser uploads.
+
+### 4. Normal flow
+Branch → PR (checks + plan comment) → merge → automatic deploy.
+
+### Local development
+```bash
+cd api && cp local.settings.example.json local.settings.json && npm i && npm start
+cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://localhost:5173
+```
+(`local.settings.json` and `.env.local` are git-ignored.)
+
+## Resources created manually (not by the app stacks)
+
+| Resource | Why it is manual |
+|---|---|
+| Azure + AWS accounts, budget alerts | Must exist before anything else (the assignment requires the alert first). Budgets are *also* in Terraform. |
+| `infra/bootstrap` (state storage account + S3 state bucket, GitHub OIDC app/federated credentials, AWS OIDC provider + role) | Chicken-and-egg: the pipeline needs these to authenticate and to store state. Still written in Terraform (local state), applied once by hand. |
+| Admin consent for the Graph permission `Application.ReadWrite.OwnedBy` | Granted during bootstrap by a tenant admin so the pipeline can create the app registrations it owns. |
+| GA4 property + web stream | Google Analytics has no Terraform support in our scope. |
+| GitHub repo variables, `production` environment, branch protection | Repository settings. |
+
+## Cost
+
+| Service | Pricing model | Expected cost |
+|---|---|---|
+| Static Web Apps | Free plan | $0 |
+| Azure Functions Flex Consumption | Free monthly grant (executions + GB-s) | $0 |
+| Cosmos DB | Free tier 1000 RU/s + 25 GB, capped at 1000 RU/s | $0 |
+| Key Vault | $0.03 / 10k operations | < $0.01 |
+| Application Insights / Log Analytics | 5 GB/month free, 0.5 GB/day cap | $0 |
+| Storage accounts (Functions + tfstate) | per GB / operation | ~ $0.05 |
+| S3 (uploads + tfstate) | per GB / request | < $0.05 |
+| Lambda | 1M requests/month free | $0 |
+| Rekognition DetectText | ~$0.001 / image | ~ $0.10 for demo usage |
+| SSM Parameter Store (standard) | free | $0 |
+| **Total** | | **< $1 / month (well under the $30 limit)** |
+
+**Actual cost screenshots:** _TODO_ `docs/cost-azure.png`, `docs/cost-aws.png`
+
+## Team contributions
+
+| Member | Contribution |
+|---|---|
+| _Name 1_ | _e.g. Azure infrastructure, API_ |
+| _Name 2_ | _e.g. AWS infrastructure, Lambda_ |
+| _Name 3_ | _e.g. front end, GA4, CI/CD, README_ |
+
+## What we would improve
+
+- Replace the AWS presigner access key with **keyless federation** (Azure managed identity → AWS `AssumeRoleWithWebIdentity`).
+- Least-privilege IAM policy for the GitHub deploy role instead of `AdministratorAccess`.
+- Image thumbnails + content moderation in the Lambda; dead-letter queue for failed events.
+- Staging environment with its own state and manual approval before production.
+- Custom domain + CSP headers on Static Web Apps.
+
+## Clean-up
+
+Run **Actions → Destroy (manual)** (type `destroy`), then optionally `terraform destroy` in `infra/bootstrap`.

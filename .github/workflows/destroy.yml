@@ -1,0 +1,49 @@
+name: Destroy (manual)
+
+# Run after the demo recording to stop all costs. Requires typing "destroy".
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "destroy" to delete ALL app resources on Azure and AWS'
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+  TF_STATE_RG: ${{ vars.TF_STATE_RG }}
+  TF_STATE_SA: ${{ vars.TF_STATE_SA }}
+  CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+  TF_VAR_suffix: ${{ vars.PROJECT_SUFFIX }}
+  TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+  TF_VAR_location: ${{ vars.AZURE_LOCATION }}
+  TF_VAR_aws_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+  TF_VAR_budget_email: ${{ vars.BUDGET_EMAIL }}
+  TF_VAR_create_budget: ${{ vars.CREATE_AZURE_BUDGET || 'true' }}
+
+jobs:
+  destroy:
+    if: inputs.confirm == 'destroy'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Destroy Azure stack first (it reads AWS state)
+        run: scripts/tf.sh azure destroy
+      - name: Destroy AWS stack
+        run: scripts/tf.sh aws destroy

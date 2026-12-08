@@ -1,0 +1,7 @@
+# copy to terraform.tfvars (git-ignored) and fill in
+suffix                = "bk01"
+github_owner          = "your-github-username"
+github_repo           = "book-tracker"
+azure_subscription_id = "00000000-0000-0000-0000-000000000000"
+azure_location        = "swedencentral"
+aws_region            = "eu-central-1"
