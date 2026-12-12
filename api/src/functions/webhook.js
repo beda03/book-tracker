@@ -1,4 +1,4 @@
-import { app } from '@azure/functions';
+import { app } from '../lib/router.js';
 import { quotes, readItem } from '../lib/cosmos.js';
 import { verifySignature } from '../lib/hmac.js';
 import { handle, json, HttpError } from '../lib/http.js';

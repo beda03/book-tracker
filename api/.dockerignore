@@ -1,4 +1,4 @@
-test/
+node_modules
+test
 local.settings*.json
-.git*
 *.md

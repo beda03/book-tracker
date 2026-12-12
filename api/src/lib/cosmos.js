@@ -3,7 +3,7 @@ import { DefaultAzureCredential } from '@azure/identity';
 
 let db;
 
-/** Keyless Cosmos DB client: authenticates with the Function App's managed identity. */
+/** Keyless Cosmos DB client: authenticates with the Container App's managed identity. */
 function database() {
   db ??= new CosmosClient({
     endpoint: process.env.COSMOS_ENDPOINT,

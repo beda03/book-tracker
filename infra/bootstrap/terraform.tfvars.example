@@ -8,3 +8,6 @@ aws_region            = "eu-north-1"
 
 # after the first deploy, add the website URL here and run `terraform apply` again:
 # spa_redirect_uris = ["http://localhost:5173/", "https://stbooktrackerwebbk01.z1.web.core.windows.net/"]
+# Only if the repo uses immutable OIDC subjects (check with:
+#   gh api repos/<owner>/<repo>/actions/oidc/customization/sub)
+# github_sub_prefix = "repo:owner@123/repo@456"

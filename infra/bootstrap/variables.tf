@@ -43,3 +43,9 @@ variable "aws_region" {
   type        = string
   default     = "eu-north-1"
 }
+
+variable "github_sub_prefix" {
+  description = "GitHub OIDC subject prefix. Empty = repo:<owner>/<repo>. For repos with immutable subjects, see: gh api repos/<owner>/<repo>/actions/oidc/customization/sub"
+  type        = string
+  default     = ""
+}

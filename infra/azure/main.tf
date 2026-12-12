@@ -1,10 +1,11 @@
 # -----------------------------------------------------------------------------
 # AZURE STACK (germanywestcentral): Storage static website (front end),
-# Function App (API, Flex Consumption), Cosmos DB (free tier, keyless RBAC),
-# Key Vault (secrets), Application Insights and a budget alert.
+# Container Apps (API container, image in ACR), Cosmos DB (free tier, keyless
+# RBAC), Key Vault (secrets), Log Analytics and a budget alert.
 # The Entra ID app registrations come from infra/bootstrap (see README).
 # Reads the AWS stack outputs (bucket, presigner key, webhook secret) from the
-# AWS remote state and stores the secret ones in Key Vault.
+# AWS remote state and stores the secret ones in Key Vault. Writes the API
+# callback URL back to AWS SSM for the Lambda.
 # -----------------------------------------------------------------------------
 
 terraform {
@@ -13,6 +14,7 @@ terraform {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.30" }
     random  = { source = "hashicorp/random", version = "~> 3.6" }
     time    = { source = "hashicorp/time", version = "~> 0.12" }
+    aws     = { source = "hashicorp/aws", version = "~> 6.0" }
   }
   # resource_group_name / storage_account_name / container_name / key are
   # passed with -backend-config (see workflows). Auth: OIDC + Entra ID.
@@ -25,6 +27,10 @@ provider "azurerm" {
       purge_soft_delete_on_destroy = true
     }
   }
+}
+
+provider "aws" {
+  region = var.aws_region
 }
 
 data "azurerm_client_config" "current" {}
@@ -40,10 +46,9 @@ data "terraform_remote_state" "aws" {
 }
 
 locals {
-  name              = "${var.project}-${var.suffix}"
-  function_app_name = "func-${var.project}-${var.suffix}" # must match infra/aws locals
-  aws               = data.terraform_remote_state.aws.outputs
-  tags              = { project = var.project, managed_by = "terraform", stack = "azure" }
+  name = "${var.project}-${var.suffix}"
+  aws  = data.terraform_remote_state.aws.outputs
+  tags = { project = var.project, managed_by = "terraform", stack = "azure" }
 }
 
 resource "azurerm_resource_group" "main" {
@@ -61,15 +66,6 @@ resource "azurerm_log_analytics_workspace" "main" {
   sku                 = "PerGB2018"
   retention_in_days   = 30
   daily_quota_gb      = 0.5 # hard cap, keeps it inside the free 5 GB/month
-  tags                = local.tags
-}
-
-resource "azurerm_application_insights" "main" {
-  name                = "appi-${local.name}"
-  resource_group_name = azurerm_resource_group.main.name
-  location            = azurerm_resource_group.main.location
-  workspace_id        = azurerm_log_analytics_workspace.main.id
-  application_type    = "web"
   tags                = local.tags
 }
 
@@ -172,123 +168,207 @@ resource "azurerm_key_vault_secret" "webhook_secret" {
   depends_on   = [time_sleep.kv_rbac]
 }
 
-# ======================= Function App (backend API) ==========================
+# ================= Container Apps (backend API) ===============================
+# Azure for Students blocks every App Service plan (Functions FC1/Y1, F1...),
+# so the API runs as a container on Azure Container Apps (consumption,
+# scales to zero, monthly free grant). The event-driven serverless part is the
+# AWS Lambda.
 
-resource "azurerm_storage_account" "func" {
-  name                            = "st${var.project}fn${var.suffix}"
-  resource_group_name             = azurerm_resource_group.main.name
-  location                        = azurerm_resource_group.main.location
-  account_tier                    = "Standard"
-  account_replication_type        = "LRS"
-  min_tls_version                 = "TLS1_2"
-  allow_nested_items_to_be_public = false
-  tags                            = local.tags
-}
-
-resource "azurerm_storage_container" "func_deploy" {
-  name                  = "deployments"
-  storage_account_id    = azurerm_storage_account.func.id
-  container_access_type = "private"
-}
-
-resource "azurerm_service_plan" "func" {
-  name                = "asp-${local.name}"
+# One user-assigned identity for the API: pulls the image, reads Key Vault,
+# talks to Cosmos DB. Created before the app so the roles exist when the first
+# revision starts.
+resource "azurerm_user_assigned_identity" "api" {
+  name                = "id-${local.name}-api"
   resource_group_name = azurerm_resource_group.main.name
   location            = azurerm_resource_group.main.location
-  os_type             = "Linux"
-  sku_name            = "FC1" # Flex Consumption: scales to zero, monthly free grant
   tags                = local.tags
 }
 
-locals {
-  kv_ref = "@Microsoft.KeyVault(VaultName=${azurerm_key_vault.main.name};SecretName=%s)"
-}
-
-resource "azurerm_function_app_flex_consumption" "api" {
-  name                = local.function_app_name
+resource "azurerm_container_registry" "main" {
+  name                = "acr${var.project}${var.suffix}"
   resource_group_name = azurerm_resource_group.main.name
   location            = azurerm_resource_group.main.location
-  service_plan_id     = azurerm_service_plan.func.id
-
-  storage_container_type      = "blobContainer"
-  storage_container_endpoint  = "${azurerm_storage_account.func.primary_blob_endpoint}${azurerm_storage_container.func_deploy.name}"
-  storage_authentication_type = "SystemAssignedIdentity"
-
-  runtime_name           = "node"
-  runtime_version        = "22"
-  maximum_instance_count = 40
-  instance_memory_in_mb  = 512
-
-  identity {
-    type = "SystemAssigned"
-  }
-
-  site_config {
-    cors {
-      allowed_origins = [
-        local.web_origin,
-        "http://localhost:5173",
-      ]
-    }
-  }
-
-  app_settings = {
-    APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.main.connection_string
-
-    # Entra ID token validation
-    ENTRA_TENANT_ID = data.azurerm_client_config.current.tenant_id
-    API_CLIENT_ID   = var.api_client_id
-
-    # Cosmos DB (keyless: managed identity)
-    COSMOS_ENDPOINT = azurerm_cosmosdb_account.main.endpoint
-    COSMOS_DATABASE = azurerm_cosmosdb_sql_database.main.name
-
-    # AWS S3 (other cloud)
-    S3_BUCKET = local.aws.bucket_name
-    S3_REGION = local.aws.aws_region
-
-    # Secrets: Key Vault references only, resolved at runtime by the managed identity
-    AWS_ACCESS_KEY_ID     = format(local.kv_ref, azurerm_key_vault_secret.aws_access_key_id.name)
-    AWS_SECRET_ACCESS_KEY = format(local.kv_ref, azurerm_key_vault_secret.aws_secret_access_key.name)
-    WEBHOOK_SECRET        = format(local.kv_ref, azurerm_key_vault_secret.webhook_secret.name)
-  }
-
-  tags = local.tags
+  sku                 = "Basic"
+  admin_enabled       = false # admin user off; pulls and pushes use Entra ID identities
+  tags                = local.tags
 }
 
-# --- Managed identity permissions (no connection strings / keys) -------------
+resource "azurerm_role_assignment" "api_acr_pull" {
+  scope                = azurerm_container_registry.main.id
+  role_definition_name = "AcrPull"
+  principal_id         = azurerm_user_assigned_identity.api.principal_id
+}
 
-resource "azurerm_role_assignment" "func_kv" {
+# The pipeline pushes images with its OIDC identity
+resource "azurerm_role_assignment" "deployer_acr_push" {
+  scope                = azurerm_container_registry.main.id
+  role_definition_name = "AcrPush"
+  principal_id         = data.azurerm_client_config.current.object_id
+}
+
+resource "azurerm_role_assignment" "api_kv" {
   scope                = azurerm_key_vault.main.id
   role_definition_name = "Key Vault Secrets User"
-  principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
-}
-
-resource "azurerm_role_assignment" "func_storage_blob" {
-  scope                = azurerm_storage_account.func.id
-  role_definition_name = "Storage Blob Data Owner"
-  principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
-}
-
-resource "azurerm_role_assignment" "func_storage_queue" {
-  scope                = azurerm_storage_account.func.id
-  role_definition_name = "Storage Queue Data Contributor"
-  principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
-}
-
-resource "azurerm_role_assignment" "func_storage_table" {
-  scope                = azurerm_storage_account.func.id
-  role_definition_name = "Storage Table Data Contributor"
-  principal_id         = azurerm_function_app_flex_consumption.api.identity[0].principal_id
+  principal_id         = azurerm_user_assigned_identity.api.principal_id
 }
 
 # Cosmos DB data-plane role "Built-in Data Contributor"
-resource "azurerm_cosmosdb_sql_role_assignment" "func" {
+resource "azurerm_cosmosdb_sql_role_assignment" "api" {
   resource_group_name = azurerm_resource_group.main.name
   account_name        = azurerm_cosmosdb_account.main.name
   role_definition_id  = "${azurerm_cosmosdb_account.main.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002"
-  principal_id        = azurerm_function_app_flex_consumption.api.identity[0].principal_id
+  principal_id        = azurerm_user_assigned_identity.api.principal_id
   scope               = azurerm_cosmosdb_account.main.id
+}
+
+resource "time_sleep" "api_rbac" {
+  depends_on      = [azurerm_role_assignment.api_acr_pull, azurerm_role_assignment.api_kv]
+  create_duration = "60s"
+}
+
+resource "azurerm_container_app_environment" "main" {
+  name                       = "cae-${local.name}"
+  resource_group_name        = azurerm_resource_group.main.name
+  location                   = azurerm_resource_group.main.location
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+  tags                       = local.tags
+}
+
+resource "azurerm_container_app" "api" {
+  name                         = "ca-${local.name}-api"
+  resource_group_name          = azurerm_resource_group.main.name
+  container_app_environment_id = azurerm_container_app_environment.main.id
+  revision_mode                = "Single"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.api.id]
+  }
+
+  registry {
+    server   = azurerm_container_registry.main.login_server
+    identity = azurerm_user_assigned_identity.api.id
+  }
+
+  # Secrets are Key Vault references, resolved by the managed identity
+  secret {
+    name                = "aws-access-key-id"
+    key_vault_secret_id = azurerm_key_vault_secret.aws_access_key_id.versionless_id
+    identity            = azurerm_user_assigned_identity.api.id
+  }
+  secret {
+    name                = "aws-secret-access-key"
+    key_vault_secret_id = azurerm_key_vault_secret.aws_secret_access_key.versionless_id
+    identity            = azurerm_user_assigned_identity.api.id
+  }
+  secret {
+    name                = "webhook-secret"
+    key_vault_secret_id = azurerm_key_vault_secret.webhook_secret.versionless_id
+    identity            = azurerm_user_assigned_identity.api.id
+  }
+
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    transport        = "auto"
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    min_replicas = 0 # scale to zero
+    max_replicas = 2
+
+    container {
+      name = "api"
+      # Placeholder for the very first apply; the deploy workflow then sets
+      # the real image from ACR (ignored below so Terraform does not revert it).
+      image  = "mcr.microsoft.com/k8se/quickstart:latest"
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      env {
+        name  = "PORT"
+        value = "8080"
+      }
+      env {
+        name  = "ALLOWED_ORIGINS"
+        value = join(",", [local.web_origin, "http://localhost:5173"])
+      }
+      # Entra ID token validation
+      env {
+        name  = "ENTRA_TENANT_ID"
+        value = data.azurerm_client_config.current.tenant_id
+      }
+      env {
+        name  = "API_CLIENT_ID"
+        value = var.api_client_id
+      }
+      # Cosmos DB (keyless: managed identity)
+      env {
+        name  = "COSMOS_ENDPOINT"
+        value = azurerm_cosmosdb_account.main.endpoint
+      }
+      env {
+        name  = "COSMOS_DATABASE"
+        value = azurerm_cosmosdb_sql_database.main.name
+      }
+      env {
+        name  = "AZURE_CLIENT_ID" # tells DefaultAzureCredential which identity to use
+        value = azurerm_user_assigned_identity.api.client_id
+      }
+      # AWS S3 (other cloud)
+      env {
+        name  = "S3_BUCKET"
+        value = local.aws.bucket_name
+      }
+      env {
+        name  = "S3_REGION"
+        value = local.aws.aws_region
+      }
+      env {
+        name        = "AWS_ACCESS_KEY_ID"
+        secret_name = "aws-access-key-id"
+      }
+      env {
+        name        = "AWS_SECRET_ACCESS_KEY"
+        secret_name = "aws-secret-access-key"
+      }
+      env {
+        name        = "WEBHOOK_SECRET"
+        secret_name = "webhook-secret"
+      }
+
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8080
+        path      = "/healthz"
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
+
+  depends_on = [time_sleep.api_rbac, azurerm_cosmosdb_sql_role_assignment.api]
+  tags       = local.tags
+}
+
+locals {
+  api_base_url = "https://${azurerm_container_app.api.ingress[0].fqdn}/api"
+}
+
+# The Container App URL is only known after it exists, so the AWS Lambda reads
+# its callback URL from SSM, written here (AWS creds come from the same OIDC
+# login used for the AWS stack).
+resource "aws_ssm_parameter" "webhook_url" {
+  name  = "/${var.project}/webhook-url"
+  type  = "String"
+  value = "${local.api_base_url}/internal/quotes/processed"
+  tags  = local.tags
 }
 
 # ================= Front end: Storage static website =========================

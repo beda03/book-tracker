@@ -10,8 +10,8 @@ output "lambda_name" {
   value = aws_lambda_function.page_thumbnail.function_name
 }
 
-output "webhook_url" {
-  value = local.webhook_url
+output "webhook_url_param" {
+  value = local.webhook_url_param
 }
 
 # --- consumed by the Azure stack via terraform_remote_state, then stored in Key Vault

@@ -2,12 +2,20 @@ output "resource_group" {
   value = azurerm_resource_group.main.name
 }
 
-output "function_app_name" {
-  value = azurerm_function_app_flex_consumption.api.name
+output "container_app_name" {
+  value = azurerm_container_app.api.name
+}
+
+output "acr_name" {
+  value = azurerm_container_registry.main.name
+}
+
+output "acr_login_server" {
+  value = azurerm_container_registry.main.login_server
 }
 
 output "api_base_url" {
-  value = "https://${azurerm_function_app_flex_consumption.api.default_hostname}/api"
+  value = local.api_base_url
 }
 
 output "web_storage_account" {
