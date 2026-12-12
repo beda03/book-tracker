@@ -203,8 +203,16 @@ resource "aws_iam_user" "presigner" {
 }
 
 data "aws_iam_policy_document" "presigner" {
+  # The API only presigns uploads (PUT to uploads/) and downloads (GET of photos and thumbnails).
+  # Thumbnails are written by the Lambda, so the API key cannot overwrite them.
   statement {
-    actions   = ["s3:PutObject", "s3:GetObject"]
+    sid       = "PresignUpload"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.uploads.arn}/uploads/*"]
+  }
+  statement {
+    sid       = "PresignDownload"
+    actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.uploads.arn}/uploads/*", "${aws_s3_bucket.uploads.arn}/thumbnails/*"]
   }
 }
