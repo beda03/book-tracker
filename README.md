@@ -172,6 +172,12 @@ cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://loc
 ```
 (`.env` and `.env.local` are git-ignored.)
 
+To preview the UI without Azure/AWS, run the frontend with an in-memory demo backend
+(add `?signedout` to the URL to see the sign-in page):
+```bash
+cd frontend && VITE_DEMO=1 npm run dev
+```
+
 ## Resources created manually (not by the app stacks)
 
 | Resource | Why it is manual |
