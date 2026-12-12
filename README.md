@@ -182,7 +182,7 @@ cd frontend && VITE_DEMO=1 npm run dev
 
 | Resource | Why it is manual |
 |---|---|
-| Azure + AWS accounts, budget alerts | Must exist before anything else (the assignment requires the alert first). Budgets are *also* in Terraform. |
+| Azure + AWS accounts, budget alerts | Must exist before anything else (the assignment requires the alert first). The AWS budget is *also* in Terraform; the Azure one is not, because Azure for Students rejects budgets created through the API (`CREATE_AZURE_BUDGET=false`), so it was made in the portal on the billing account. |
 | `infra/bootstrap` (state storage account + S3 state bucket, GitHub OIDC app/federated credentials, AWS OIDC provider + role) | Chicken-and-egg: the pipeline needs these to authenticate and to store state. Still written in Terraform (local state), applied once by hand. |
 | Entra ID app registrations (SPA + API) — in `infra/bootstrap` | The subscription lives in the university tenant. Students may create app registrations, but cannot grant the tenant-admin consent the pipeline would need to manage them, so they are created by the student in bootstrap. |
 | GA4 property + web stream | Google Analytics has no Terraform support in our scope. |
@@ -204,7 +204,20 @@ cd frontend && VITE_DEMO=1 npm run dev
 | SSM Parameter Store (standard) | free | $0 |
 | **Total** | | **~ $5 / month if left running, < $1 for the project period; destroyed after the demo (well under the $30 limit)** |
 
-**Actual cost screenshots:** _TODO_ `docs/cost-azure.png`, `docs/cost-aws.png`
+### Actual cost and budget alerts
+
+Both accounts have a USD 5 monthly budget with e-mail alerts (80 % actual, 100 % forecast).
+Actual spend so far (13 Dec 2026): **$0.00 on Azure, $0.00 on AWS**.
+
+**Azure** — budget `monthly-5usd` on the billing account:
+
+![Azure budget: 0.00 USD spent of 5.00 USD](docs/budget-azure.png)
+
+**AWS** — month-to-date cost on the billing page (all usage is covered by the free tier). The account has two
+USD 5 budgets with e-mail alerts: `monthly-5usd` (made first, in the console) and `booktracker-bda26-monthly`
+(from Terraform, `infra/aws`).
+
+![AWS billing: 0.00 USD month to date](docs/cost-aws.png)
 
 ## Contributions
 
