@@ -154,7 +154,7 @@ terraform output github_variables
   - `CORS_ALLOWED_ORIGINS` — after the first deploy: `["https://<account>.z1.web.core.windows.net","http://localhost:5173"]`
   - `CREATE_AZURE_BUDGET` — `false` only if your subscription type rejects budgets via API
 - **Settings → Environments**: create `production`.
-- **Settings → Branches**: protect `main` (require PR + passing checks).
+- **Settings → Branches**: protect `main` (require PR + passing checks). This needs a public repo or a paid plan; this project's repo is private on the free plan, so `main` is *not* protected and the PR-first flow is followed by convention.
 
 ### 3. First deploy
 Push to `main` (or run **Deploy** manually). The workflow summary shows the site URL.
@@ -186,7 +186,7 @@ cd frontend && VITE_DEMO=1 npm run dev
 | `infra/bootstrap` (state storage account + S3 state bucket, GitHub OIDC app/federated credentials, AWS OIDC provider + role) | Chicken-and-egg: the pipeline needs these to authenticate and to store state. Still written in Terraform (local state), applied once by hand. |
 | Entra ID app registrations (SPA + API) — in `infra/bootstrap` | The subscription lives in the university tenant. Students may create app registrations, but cannot grant the tenant-admin consent the pipeline would need to manage them, so they are created by the student in bootstrap. |
 | GA4 property + web stream | Google Analytics has no Terraform support in our scope. |
-| GitHub repo variables, `production` environment, branch protection | Repository settings. |
+| GitHub repo variables, `production` environment | Repository settings. (Branch protection is not available for private repos on the free plan.) |
 
 ## Cost
 
@@ -229,6 +229,7 @@ API, Lambda, front end, GA4, CI/CD, README and the demo video).
 - Replace the AWS presigner access key with **keyless federation** (Azure managed identity → AWS `AssumeRoleWithWebIdentity`).
 - Least-privilege IAM policy for the GitHub deploy role instead of `AdministratorAccess`.
 - OCR of the page photo (Rekognition/Textract) once a region offering it is allowed; dead-letter queue for failed events.
+- Branch protection on `main` (required reviews and checks) and rate limiting on the API.
 - Staging environment with its own state and manual approval before production.
 - Custom domain + CDN/Front Door with CSP headers in front of the static website.
 
