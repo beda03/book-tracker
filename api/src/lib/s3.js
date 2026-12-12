@@ -1,8 +1,8 @@
 import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-// Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, which are
-// Key Vault references in the Function App settings (never plain values).
+// Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, loaded from
+// Azure Key Vault at startup (src/lib/secrets.js), never from configuration.
 let client;
 const s3 = () => (client ??= new S3Client({ region: process.env.S3_REGION }));
 

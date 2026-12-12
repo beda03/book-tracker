@@ -1,6 +1,7 @@
 // HTTP entry point for the container (Azure Container Apps).
 import { createServer } from 'node:http';
 import { match } from './lib/router.js';
+import { loadSecrets } from './lib/secrets.js';
 import './functions/books.js';
 import './functions/quotes.js';
 import './functions/webhook.js';
@@ -82,6 +83,7 @@ export const server = createServer(async (req, res) => {
 });
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
+  await loadSecrets(); // throws (container restarts) if Key Vault stays unreachable
   server.listen(PORT, () => log('info', `API listening on :${PORT}`));
   process.on('SIGTERM', () => server.close(() => process.exit(0)));
 }
