@@ -36,6 +36,7 @@ ALLOWED_FORMATS = {"JPEG", "PNG"}
 _s3 = None
 _ssm = None
 _secret = None
+_url = None
 
 
 def s3():
@@ -49,11 +50,27 @@ def webhook_secret():
     """Read once per container (cold start) and cache."""
     global _ssm, _secret
     if _secret is None:
-        if _ssm is None:
-            _ssm = boto3.client("ssm")
-        resp = _ssm.get_parameter(Name=os.environ["WEBHOOK_SECRET_PARAM"], WithDecryption=True)
+        resp = ssm().get_parameter(Name=os.environ["WEBHOOK_SECRET_PARAM"], WithDecryption=True)
         _secret = resp["Parameter"]["Value"]
     return _secret
+
+
+def ssm():
+    global _ssm
+    if _ssm is None:
+        _ssm = boto3.client("ssm")
+    return _ssm
+
+
+def webhook_url():
+    """The Azure Container App URL is only known after the Azure stack runs, so
+    it is read from SSM (written by infra/azure). WEBHOOK_URL overrides it."""
+    global _url
+    if _url is None:
+        _url = os.environ.get("WEBHOOK_URL") or ssm().get_parameter(
+            Name=os.environ["WEBHOOK_URL_PARAM"]
+        )["Parameter"]["Value"]
+    return _url
 
 
 def parse_key(key):
@@ -101,7 +118,7 @@ def notify(payload):
     body = json.dumps(payload, separators=(",", ":"))
     ts = str(int(time.time()))
     req = urllib.request.Request(
-        os.environ["WEBHOOK_URL"],
+        webhook_url(),
         data=body.encode("utf-8"),
         method="POST",
         headers={

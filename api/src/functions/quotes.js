@@ -1,4 +1,4 @@
-import { app } from '@azure/functions';
+import { app } from '../lib/router.js';
 import { randomUUID } from 'node:crypto';
 import { requireUser } from '../lib/auth.js';
 import { quotes } from '../lib/cosmos.js';

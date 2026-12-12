@@ -38,7 +38,10 @@ data "aws_caller_identity" "current" {}
 
 locals {
   repo = "${var.github_owner}/${var.github_repo}"
-  tags = { project = var.project, managed_by = "terraform-bootstrap" }
+  # GitHub OIDC "sub" prefix. Repos created with immutable subjects use
+  # "repo:<owner>@<id>/<repo>@<id>" instead of "repo:<owner>/<repo>".
+  sub_prefix = var.github_sub_prefix != "" ? var.github_sub_prefix : "repo:${local.repo}"
+  tags       = { project = var.project, managed_by = "terraform-bootstrap" }
 }
 
 # =============================== AZURE =======================================
@@ -88,7 +91,7 @@ resource "azuread_application_federated_identity_credential" "main" {
   display_name   = "main-branch"
   audiences      = ["api://AzureADTokenExchange"]
   issuer         = "https://token.actions.githubusercontent.com"
-  subject        = "repo:${local.repo}:ref:refs/heads/main"
+  subject        = "${local.sub_prefix}:ref:refs/heads/main"
 }
 
 resource "azuread_application_federated_identity_credential" "pr" {
@@ -96,7 +99,7 @@ resource "azuread_application_federated_identity_credential" "pr" {
   display_name   = "pull-requests"
   audiences      = ["api://AzureADTokenExchange"]
   issuer         = "https://token.actions.githubusercontent.com"
-  subject        = "repo:${local.repo}:pull_request"
+  subject        = "${local.sub_prefix}:pull_request"
 }
 
 resource "azuread_application_federated_identity_credential" "prod" {
@@ -104,7 +107,7 @@ resource "azuread_application_federated_identity_credential" "prod" {
   display_name   = "environment-production"
   audiences      = ["api://AzureADTokenExchange"]
   issuer         = "https://token.actions.githubusercontent.com"
-  subject        = "repo:${local.repo}:environment:production"
+  subject        = "${local.sub_prefix}:environment:production"
 }
 
 # Azure RBAC for the pipeline
@@ -249,7 +252,7 @@ data "aws_iam_policy_document" "github_trust" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${local.repo}:*"]
+      values   = ["${local.sub_prefix}:*"]
     }
   }
 }

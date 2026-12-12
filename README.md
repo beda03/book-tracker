@@ -23,10 +23,11 @@ flowchart LR
   subgraph Azure [Azure germanywestcentral]
     entra[Microsoft Entra ID<br/>SPA + API app registrations]
     swa[Storage static website<br/>React front end]
-    func[Azure Functions<br/>Flex Consumption API]
+    func[Container Apps<br/>Node API container]
+    acr[Container Registry]
     cosmos[(Cosmos DB<br/>free tier)]
     kv[Key Vault]
-    appi[App Insights]
+    logs[Log Analytics]
   end
 
   subgraph AWS [AWS eu-north-1]
@@ -47,7 +48,9 @@ flowchart LR
   lambda -- "thumbnails/" --> s3
   lambda -- read HMAC key --> ssm
   lambda -- "HMAC-signed webhook" --> func
-  func -.-> appi
+  func -.-> logs
+  acr -- "image pull (managed identity)" --> func
+  lambda -- "read callback URL" --> ssm
 ```
 
 ### Upload flow (cross-cloud, both directions)
@@ -69,11 +72,17 @@ flowchart LR
 > **Region:** all AWS resources run in **eu-north-1 (Stockholm)** — the AWS account is a member of an
 > organisation whose SCP only allows that region. This is also why the Lambda produces thumbnails
 > instead of OCR: Amazon Rekognition is not offered in eu-north-1.
+>
+> **Why Container Apps and not Azure Functions:** the Azure for Students subscription rejects every
+> App Service plan ("not allowed to create or update the serverfarm" for Flex Consumption and
+> Consumption; no quota for Free F1), in every allowed region. The API therefore runs as a small Node
+> container on Azure Container Apps (consumption, scales to zero). The required event-driven
+> serverless function is the AWS Lambda.
 
 | Component | Cloud | Service | Why |
 |---|---|---|---|
 | Web interface | Azure | Storage account static website (`$web`) | Static hosting for a few cents; Static Web Apps Free is not offered in the regions our subscription may use |
-| Backend API | Azure | Azure Functions, Flex Consumption (Node 22) | Scales to zero, monthly free grant, native managed identity for Key Vault and Cosmos |
+| Backend API | Azure | Azure Container Apps (Node 22 container, image in Azure Container Registry) | Scales to zero, monthly free grant, managed identity for ACR, Key Vault and Cosmos; Functions plans are blocked on our subscription |
 | Database | Azure | Cosmos DB for NoSQL (free tier, 1000 RU/s cap) | Free forever tier; **keyless** — local auth disabled, Entra RBAC only |
 | Authentication | Azure | Microsoft Entra ID (SPA + API app registrations, created in `infra/bootstrap`) | Required; API validates v2 access tokens (signature/JWKS, `iss`, `aud`, `exp`, `scp`) |
 | Secrets (Azure side) | Azure | Key Vault (RBAC) | App settings only contain `@Microsoft.KeyVault(...)` references |
@@ -81,16 +90,17 @@ flowchart LR
 | Event-driven function | AWS | Lambda (Python 3.12 + Pillow), S3 `ObjectCreated` trigger | Required non-HTTP trigger; validates uploads and produces thumbnails next to the data |
 | Secrets (AWS side) | AWS | SSM Parameter Store SecureString | Free (vs. Secrets Manager $0.40/secret/month), KMS-encrypted |
 | Analytics | Google | GA4 (gtag.js) | Required; custom events below |
-| Observability | Azure | Application Insights + Log Analytics (0.5 GB/day cap) | Free 5 GB/month |
+| Observability | Azure | Log Analytics for Container Apps logs (0.5 GB/day cap); CloudWatch for the Lambda | Free 5 GB/month |
 
 **GA4 events:** `login`, `add_book`, `update_progress` (`percent`), **`upload_quote`** (`book_title`, `file_kb`).
 
 ## Security & secrets
 
 - **No secrets in code, repo, or plain app settings.**
-  - AWS presigner access key + webhook HMAC key → **Azure Key Vault**, referenced by the Function App and resolved via its **managed identity**.
+  - AWS presigner access key + webhook HMAC key → **Azure Key Vault**, referenced as Container App secrets (`keyVaultUrl`) and resolved via its **user-assigned managed identity**.
   - Webhook HMAC key on the AWS side → **SSM Parameter Store SecureString**, read by the Lambda's IAM role.
-  - Cosmos DB and the Functions storage account use **managed identity** (no connection strings / keys).
+  - Cosmos DB and the container registry use **managed identity** (no connection strings, keys or registry passwords; ACR admin user disabled).
+  - The Lambda reads the API callback URL from SSM (`/booktracker/webhook-url`), written by the Azure stack once the Container App exists.
   - The front end is uploaded to the `$web` container with Entra ID auth (`--auth-mode login`) — no storage keys.
 - **CI/CD uses OIDC** on both clouds (federated credentials on Azure, IAM OIDC provider + role on AWS); there are **no cloud credentials in GitHub secrets**.
 - Every pull request runs **gitleaks** over the full git history.
@@ -102,11 +112,11 @@ flowchart LR
 
 ```
 frontend/              React + Vite, MSAL.js (Entra sign-in), GA4
-api/                   Azure Functions (Node 22): books, quotes, webhook + tests
+api/                   Node 22 API (container): books, quotes, webhook + tests, Dockerfile
 lambda/page-thumbnail/ AWS Lambda (Python + Pillow): image validation, thumbnail, signed webhook + tests
 infra/bootstrap/       one-time: remote state backends, GitHub OIDC on both clouds, Entra app registrations (local state)
 infra/aws/             S3, Lambda, S3 trigger, SSM, IAM, AWS budget       (state: S3)
-infra/azure/           website storage, Functions, Cosmos, Key Vault, App Insights, Azure budget (state: Azure Blob)
+infra/azure/           website storage, Container Apps + ACR, Cosmos, Key Vault, Log Analytics, Azure budget, SSM callback URL (state: Azure Blob)
 scripts/tf.sh          init (remote backend) + validate + plan/apply/destroy
 scripts/build-lambda.sh  packages the Lambda with Pillow for the Linux runtime
 .github/workflows/     pr.yml (checks + plan), deploy.yml (apply + deploy), destroy.yml (manual)
@@ -117,7 +127,7 @@ scripts/build-lambda.sh  packages the Lambda with Pillow for the Linux runtime
 | Trigger | Workflow | What happens |
 |---|---|---|
 | Pull request → `main` | `pr.yml` | API lint + tests, front-end build, Lambda tests, gitleaks, `terraform fmt`, `validate`, **`plan` for AWS and Azure posted as a PR comment** |
-| Merge / push to `main` | `deploy.yml` | `terraform apply` AWS → Azure, deploy API to Functions, build + upload front end to the Storage static website |
+| Merge / push to `main` | `deploy.yml` | `terraform apply` AWS → Azure, build + push the API image to ACR and roll out a new Container App revision, build + upload front end to the Storage static website |
 | Manual | `destroy.yml` | `terraform destroy` Azure → AWS (type `destroy` to confirm) |
 
 ## How to deploy
@@ -155,10 +165,10 @@ Branch → PR (checks + plan comment) → merge → automatic deploy.
 
 ### Local development
 ```bash
-cd api && cp local.settings.example.json local.settings.json && npm i && npm start
+cd api && cp .env.example .env && npm i && npm start   # http://localhost:8080
 cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://localhost:5173
 ```
-(`local.settings.json` and `.env.local` are git-ignored.)
+(`.env` and `.env.local` are git-ignored.)
 
 ## Resources created manually (not by the app stacks)
 
@@ -175,25 +185,23 @@ cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://loc
 | Service | Pricing model | Expected cost |
 |---|---|---|
 | Storage static website | per GB stored / transferred | < $0.05 |
-| Azure Functions Flex Consumption | Free monthly grant (executions + GB-s) | $0 |
+| Azure Container Apps (consumption, scale to zero) | Free monthly grant (180k vCPU-s, 360k GiB-s, 2M requests) | $0 |
+| Azure Container Registry Basic | ~$0.167 / day | ~ $5 / month if kept; ~$0.50 for the few days of the project |
 | Cosmos DB | Free tier 1000 RU/s + 25 GB, capped at 1000 RU/s | $0 |
 | Key Vault | $0.03 / 10k operations | < $0.01 |
-| Application Insights / Log Analytics | 5 GB/month free, 0.5 GB/day cap | $0 |
-| Storage accounts (Functions + tfstate) | per GB / operation | ~ $0.05 |
+| Log Analytics | 5 GB/month free, 0.5 GB/day cap | $0 |
+| Storage accounts (website + tfstate) | per GB / operation | ~ $0.05 |
 | S3 (uploads + tfstate) | per GB / request | < $0.05 |
 | Lambda | 1M requests/month free | $0 |
 | SSM Parameter Store (standard) | free | $0 |
-| **Total** | | **< $1 / month (well under the $30 limit)** |
+| **Total** | | **~ $5 / month if left running, < $1 for the project period; destroyed after the demo (well under the $30 limit)** |
 
 **Actual cost screenshots:** _TODO_ `docs/cost-azure.png`, `docs/cost-aws.png`
 
-## Team contributions
+## Contributions
 
-| Member | Contribution |
-|---|---|
-| _Name 1_ | _e.g. Azure infrastructure, API_ |
-| _Name 2_ | _e.g. AWS infrastructure, Lambda_ |
-| _Name 3_ | _e.g. front end, GA4, CI/CD, README_ |
+Single-person project: **Bedia Ayseki** designed and built everything (Azure and AWS infrastructure,
+API, Lambda, front end, GA4, CI/CD, README and the demo video).
 
 ## What we would improve
 

@@ -49,6 +49,8 @@ jobs:
       - name: API - install, lint, test
         working-directory: api
         run: npm ci && npm run lint && npm test
+      - name: API - container image builds
+        run: docker build -t booktracker-api:pr api
       - name: Front end - install & build
         working-directory: frontend
         run: npm ci && npm run build

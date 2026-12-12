@@ -38,7 +38,9 @@ jobs:
     environment: production
     outputs:
       resource_group: ${{ steps.out.outputs.resource_group }}
-      function_app: ${{ steps.out.outputs.function_app }}
+      container_app: ${{ steps.out.outputs.container_app }}
+      acr_name: ${{ steps.out.outputs.acr_name }}
+      acr_login_server: ${{ steps.out.outputs.acr_login_server }}
       api_base_url: ${{ steps.out.outputs.api_base_url }}
       web_account: ${{ steps.out.outputs.web_account }}
     steps:
@@ -53,7 +55,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
       - name: Apply AWS stack (S3, Lambda, SSM, IAM, budget)
         run: scripts/tf.sh aws apply
-      - name: Apply Azure stack (website storage, Functions, Cosmos, Key Vault)
+      - name: Apply Azure stack (website storage, Container Apps, ACR, Cosmos, Key Vault)
         run: scripts/tf.sh azure apply
       - name: Export non-secret outputs
         id: out
@@ -61,35 +63,46 @@ jobs:
           o() { terraform -chdir=infra/azure output -raw "$1"; }
           {
             echo "resource_group=$(o resource_group)"
-            echo "function_app=$(o function_app_name)"
+            echo "container_app=$(o container_app_name)"
+            echo "acr_name=$(o acr_name)"
+            echo "acr_login_server=$(o acr_login_server)"
             echo "api_base_url=$(o api_base_url)"
             echo "web_account=$(o web_storage_account)"
           } >> "$GITHUB_OUTPUT"
           echo "### Deployed: $(o web_url)" >> "$GITHUB_STEP_SUMMARY"
 
   api:
-    name: Deploy API (Azure Functions)
+    name: Deploy API (container -> Azure Container Apps)
     needs: infra
     runs-on: ubuntu-latest
     environment: production
+    env:
+      IMAGE: ${{ needs.infra.outputs.acr_login_server }}/booktracker-api:${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install production dependencies
-        working-directory: api
-        run: npm ci --omit=dev
       - uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - uses: Azure/functions-action@v1
-        with:
-          app-name: ${{ needs.infra.outputs.function_app }}
-          package: api
-          sku: flexconsumption
+      - name: Build and push the image (Entra ID login to ACR, no registry password)
+        run: |
+          az acr login --name "${{ needs.infra.outputs.acr_name }}"
+          docker build -t "$IMAGE" api
+          docker push "$IMAGE"
+      - name: Roll out the new revision
+        run: |
+          az extension add --name containerapp --upgrade --yes --only-show-errors
+          az containerapp update \
+            --name "${{ needs.infra.outputs.container_app }}" \
+            --resource-group "${{ needs.infra.outputs.resource_group }}" \
+            --image "$IMAGE" \
+            --only-show-errors --output none
+      - name: Smoke test
+        run: |
+          url="https://$(az containerapp show -n "${{ needs.infra.outputs.container_app }}" -g "${{ needs.infra.outputs.resource_group }}" --query properties.configuration.ingress.fqdn -o tsv)/healthz"
+          for i in $(seq 1 20); do curl -fsS "$url" && exit 0; sleep 6; done
+          echo "health check failed: $url"; exit 1
 
   web:
     name: Deploy front end (Storage static website)

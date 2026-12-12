@@ -23,11 +23,12 @@ provider "aws" {
   }
 }
 
+data "aws_caller_identity" "current" {}
+
 locals {
   name = "${var.project}-${var.suffix}"
-  # Function App name is deterministic so both stacks agree on it
-  function_app_name = "func-${var.project}-${var.suffix}"
-  webhook_url       = "https://${local.function_app_name}.azurewebsites.net/api/internal/quotes/processed"
+  # Written by infra/azure once the Container App URL is known
+  webhook_url_param = "/${var.project}/webhook-url"
 }
 
 # ============================ S3 (private) ===================================
@@ -128,9 +129,12 @@ data "aws_iam_policy_document" "lambda" {
     resources = ["${aws_s3_bucket.uploads.arn}/thumbnails/*"]
   }
   statement {
-    sid       = "ReadWebhookSecret"
-    actions   = ["ssm:GetParameter"]
-    resources = [aws_ssm_parameter.webhook_secret.arn]
+    sid     = "ReadWebhookSecret"
+    actions = ["ssm:GetParameter"]
+    resources = [
+      aws_ssm_parameter.webhook_secret.arn,
+      "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.webhook_url_param}",
+    ]
   }
   statement {
     sid       = "Logs"
@@ -162,7 +166,7 @@ resource "aws_lambda_function" "page_thumbnail" {
 
   environment {
     variables = {
-      WEBHOOK_URL          = local.webhook_url
+      WEBHOOK_URL_PARAM    = local.webhook_url_param
       WEBHOOK_SECRET_PARAM = aws_ssm_parameter.webhook_secret.name
     }
   }
