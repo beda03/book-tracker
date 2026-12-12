@@ -6,7 +6,7 @@ lands in a private **AWS S3** bucket, which **triggers an AWS Lambda** that vali
 writes a thumbnail back to S3 and calls back the **Azure API**, which updates the quote in **Cosmos DB**.
 
 > 🎬 **Demo video:** _TODO – add YouTube (unlisted) / Drive link_
-> 🌐 **Live URL:** _TODO – `https://<account>.z1.web.core.windows.net` (destroyed after the recording)_
+> 🌐 **Live URL:** https://stbooktrackerwebbda26.z1.web.core.windows.net/ (destroyed after grading)
 
 ---
 
