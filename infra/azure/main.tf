@@ -189,7 +189,7 @@ resource "azurerm_container_registry" "main" {
   resource_group_name = azurerm_resource_group.main.name
   location            = azurerm_resource_group.main.location
   sku                 = "Basic"
-  admin_enabled       = false # no registry passwords: Entra ID only
+  admin_enabled       = false # admin user off; pulls and pushes use Entra ID identities
   tags                = local.tags
 }
 
