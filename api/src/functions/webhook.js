@@ -4,7 +4,7 @@ import { verifySignature } from '../lib/hmac.js';
 import { handle, json, HttpError } from '../lib/http.js';
 
 // POST /api/internal/quotes/processed
-// Called by the AWS Lambda after OCR. Not a user endpoint: it is authenticated
+// Called by the AWS Lambda after it validated the photo and wrote the thumbnail. Not a user endpoint: it is authenticated
 // with an HMAC signature whose key lives in Azure Key Vault and AWS SSM.
 app.http('quoteProcessedWebhook', {
   route: 'internal/quotes/processed',
@@ -26,9 +26,12 @@ app.http('quoteProcessedWebhook', {
     } catch {
       throw new HttpError(400, 'Body must be valid JSON');
     }
-    const { quoteId, userId, status, text } = body;
+    const { quoteId, userId, status, thumbnailKey, width, height } = body;
     if (!quoteId || !userId || !['ready', 'failed'].includes(status)) {
       throw new HttpError(400, 'quoteId, userId and status (ready|failed) are required');
+    }
+    if (status === 'ready' && thumbnailKey !== `thumbnails/${userId}/${quoteId}.jpg`) {
+      throw new HttpError(400, 'Unexpected thumbnailKey');
     }
 
     const quote = await readItem(quotes(), quoteId, userId);
@@ -37,7 +40,9 @@ app.http('quoteProcessedWebhook', {
     await quotes().item(quoteId, userId).replace({
       ...quote,
       status,
-      text: typeof text === 'string' ? text.slice(0, 5000) : null,
+      thumbnailKey: status === 'ready' ? thumbnailKey : null,
+      width: Number.isInteger(width) ? width : null,
+      height: Number.isInteger(height) ? height : null,
       processedAt: new Date().toISOString(),
     });
     context.log(`quote ${quoteId} -> ${status}`);

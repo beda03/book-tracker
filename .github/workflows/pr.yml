@@ -30,6 +30,7 @@ env:
   TF_VAR_location: ${{ vars.AZURE_LOCATION }}
   TF_VAR_aws_state_bucket: ${{ vars.TF_STATE_BUCKET }}
   TF_VAR_budget_email: ${{ vars.BUDGET_EMAIL }}
+  TF_VAR_api_client_id: ${{ vars.API_CLIENT_ID }}
   TF_VAR_create_budget: ${{ vars.CREATE_AZURE_BUDGET || 'true' }}
 
 jobs:
@@ -55,8 +56,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Lambda - unit tests
-        working-directory: lambda/quote-ocr
-        run: python -m unittest discover -s tests -v
+        working-directory: lambda/page-thumbnail
+        run: |
+          pip install -r requirements.txt
+          python -m unittest discover -s tests -v
 
   secret-scan:
     name: Secret scan (gitleaks)

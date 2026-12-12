@@ -58,5 +58,6 @@ export function parseUploadRequest(body, allowedTypes) {
   return {
     contentType: body.contentType,
     page: int(body.page, 'page', { min: 1, required: false }),
+    text: str(body.text, 'text', { max: 2000, required: false }),
   };
 }

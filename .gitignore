@@ -29,6 +29,7 @@ __pycache__/
 
 # Terraform build artifacts
 infra/aws/build/
+lambda/page-thumbnail/build/
 
 # Course material (not part of the project)
 *.pdf

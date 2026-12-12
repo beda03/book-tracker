@@ -10,7 +10,8 @@ Kod, Terraform, workflow'lar ve README hazır. Aşağıdakiler hesap, şifre, on
   brew install terraform azure-cli awscli
   ```
 - [ ] Giriş yap: `az login` ve `aws configure` (AWS için admin yetkili bir IAM kullanıcısı aç, root'u kullanma)
-- [ ] Azure'da kullanabildiğin bölgeyi kontrol et. Öğrenci hesapları bazı bölgelere kısıtlı olabilir. Varsayılan `swedencentral`, olmazsa `northeurope` veya `westeurope` dene.
+- [ ] AWS hesabın organizasyon tarafından yalnızca **eu-north-1** bölgesine kısıtlı; tüm AWS ayarlarında bu bölgeyi kullan
+- [x] Azure for Students aboneliği okul hesabıyla açık; yalnızca germanywestcentral, switzerlandnorth, italynorth, belgiumcentral, denmarkeast bölgeleri izinli (projede germanywestcentral kullanılıyor)
 
 ## 2. GitHub reposu
 - [ ] GitHub'da yeni bir repo aç (örneğin `book-tracker`, public ya da hocayla paylaşılmış)
@@ -33,7 +34,7 @@ terraform init
 terraform apply
 terraform output github_variables
 ```
-- [ ] Graph izni (`Application.ReadWrite.OwnedBy`) için admin consent gerekiyor. Kendi tenant'ında Global Admin olduğun için Terraform bunu otomatik verir. Hata alırsan: Entra portal → App registrations → `github-actions-booktracker` → API permissions → **Grant admin consent**
+- [ ] Bootstrap, Microsoft girişi için iki uygulama kaydını da (SPA + API) senin hesabınla oluşturur; admin consent gerekmez
 
 ## 4. GitHub ayarları
 - [ ] **Settings → Secrets and variables → Actions → Variables** sekmesine (Secrets'a değil) şunları ekle:
@@ -51,13 +52,14 @@ terraform output github_variables
 - [ ] Hata alırsan log'u bana gönder, birlikte düzeltiriz. İlk denemede şunlar çıkabilir: bölge kısıtı, Cosmos free tier'ın aboneliğinde zaten kullanılıyor olması, Key Vault RBAC gecikmesi (yeniden çalıştırmak çoğu zaman yeterli).
 - [ ] Workflow özetinde site URL'si görünür. Şu variable'ı ekle:
   `CORS_ALLOWED_ORIGINS` = `["https://<site-adresi>","http://localhost:5173"]`
+- [ ] Aynı adresi (sonunda `/` ile) `infra/bootstrap/terraform.tfvars` içindeki `spa_redirect_uris` listesine ekle ve orada `terraform apply` çalıştır (Microsoft girişi için)
 - [ ] **Actions → Deploy → Run workflow** ile bir kez daha çalıştır (S3 CORS güncellenir)
 - [ ] Azure budget API'si aboneliğinde hata verirse `CREATE_AZURE_BUDGET` = `false` yap (portaldan kurduğun budget zaten yeterli)
 
 ## 7. Uygulamayı test et
 - [ ] Siteyi aç → **Sign in with Microsoft**. Giriş yalnızca kendi tenant'ındaki hesaplarla çalışır. Gerekirse Entra → Users bölümünden test kullanıcısı oluştur.
 - [ ] Kitap ekle, sayfa ilerlemesini güncelle
-- [ ] İngilizce bir kitap sayfasının fotoğrafını yükle → birkaç saniye içinde metin görünmeli
+- [ ] Bir kitap sayfasının fotoğrafını ve beğendiğin satırları yükle → birkaç saniye içinde küçük resim (thumbnail) görünmeli
 - [ ] GA4 → Reports → **Realtime** ekranında `upload_quote` event'ini gör
 
 ## 8. PR akışını göster (video için)
@@ -73,7 +75,7 @@ terraform output github_variables
 
 ## 10. Demo videosu (en fazla 10 dakika)
 - [ ] 1 dk: fikir ve mimari diyagram
-- [ ] 4 dk: giriş, kitap ekleme ve ilerleme, fotoğraf yükleme, AWS CloudWatch'ta Lambda log'u, metnin uygulamada görünmesi, GA4 Realtime
+- [ ] 4 dk: giriş, kitap ekleme ve ilerleme, fotoğraf yükleme, AWS CloudWatch'ta Lambda log'u, S3'teki thumbnails/ klasörü, thumbnail'in uygulamada görünmesi, GA4 Realtime
 - [ ] 4 dk: Terraform kodu, PR'daki plan yorumu, merge sonrası deploy, Key Vault'taki secret'lar ve SSM parametresi, Function App ayarlarındaki Key Vault referansları
 - [ ] 1 dk: maliyet ekranı ve neler geliştirilebilir (README'de liste var)
 - [ ] YouTube'a unlisted olarak yükle, linki README'ye ekle

@@ -8,9 +8,11 @@ import { parseUploadRequest } from '../lib/validate.js';
 import { ownBook } from './books.js';
 
 // POST /api/books/{bookId}/quotes/upload-url
-// Creates a "processing" quote and returns a presigned S3 PUT URL (AWS).
-// The browser uploads the photo directly to the private bucket; the S3 event
-// then triggers the Lambda, which calls back /api/internal/quotes/processed.
+// Creates a "processing" quote (with the passage text the user typed) and
+// returns a presigned S3 PUT URL (AWS). The browser uploads the page photo
+// directly to the private bucket; the S3 event triggers the Lambda, which
+// validates the image, writes a thumbnail and calls back
+// /api/internal/quotes/processed.
 app.http('createQuoteUploadUrl', {
   route: 'books/{bookId}/quotes/upload-url',
   methods: ['POST'],
@@ -18,7 +20,7 @@ app.http('createQuoteUploadUrl', {
   handler: handle(async (request) => {
     const { userId } = await requireUser(request);
     const book = await ownBook(request.params.bookId, userId);
-    const { contentType, page } = parseUploadRequest(await readJson(request), ALLOWED_TYPES);
+    const { contentType, page, text } = parseUploadRequest(await readJson(request), ALLOWED_TYPES);
 
     const id = randomUUID();
     const imageKey = uploadKey(userId, id, contentType);
@@ -29,7 +31,8 @@ app.http('createQuoteUploadUrl', {
       page: page ?? null,
       imageKey,
       status: 'processing',
-      text: null,
+      text: text ?? null,
+      thumbnailKey: null,
       createdAt: new Date().toISOString(),
     });
 
@@ -56,14 +59,18 @@ app.http('listQuotes', {
       )
       .fetchAll();
 
+    // Short-lived presigned GET URLs; the bucket itself stays private.
     const items = await Promise.all(
       resources.map(async (q) => ({
         id: q.id,
         page: q.page,
         status: q.status,
         text: q.text,
+        width: q.width ?? null,
+        height: q.height ?? null,
         createdAt: q.createdAt,
-        imageUrl: await presignGet(q.imageKey), // short-lived; bucket stays private
+        thumbnailUrl: q.thumbnailKey ? await presignGet(q.thumbnailKey) : null,
+        imageUrl: q.status === 'ready' ? await presignGet(q.imageKey) : null,
       })),
     );
     return json(200, items);

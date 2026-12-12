@@ -7,7 +7,7 @@ output "aws_region" {
 }
 
 output "lambda_name" {
-  value = aws_lambda_function.quote_ocr.function_name
+  value = aws_lambda_function.page_thumbnail.function_name
 }
 
 output "webhook_url" {

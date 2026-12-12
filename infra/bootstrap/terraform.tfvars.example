@@ -3,5 +3,8 @@ suffix                = "bk01"
 github_owner          = "your-github-username"
 github_repo           = "book-tracker"
 azure_subscription_id = "00000000-0000-0000-0000-000000000000"
-azure_location        = "swedencentral"
-aws_region            = "eu-central-1"
+azure_location        = "germanywestcentral"
+aws_region            = "eu-north-1"
+
+# after the first deploy, add the website URL here and run `terraform apply` again:
+# spa_redirect_uris = ["http://localhost:5173/", "https://stbooktrackerwebbk01.z1.web.core.windows.net/"]
