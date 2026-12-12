@@ -250,23 +250,6 @@ resource "azurerm_container_app" "api" {
     identity = azurerm_user_assigned_identity.api.id
   }
 
-  # Secrets are Key Vault references, resolved by the managed identity
-  secret {
-    name                = "aws-access-key-id"
-    key_vault_secret_id = azurerm_key_vault_secret.aws_access_key_id.versionless_id
-    identity            = azurerm_user_assigned_identity.api.id
-  }
-  secret {
-    name                = "aws-secret-access-key"
-    key_vault_secret_id = azurerm_key_vault_secret.aws_secret_access_key.versionless_id
-    identity            = azurerm_user_assigned_identity.api.id
-  }
-  secret {
-    name                = "webhook-secret"
-    key_vault_secret_id = azurerm_key_vault_secret.webhook_secret.versionless_id
-    identity            = azurerm_user_assigned_identity.api.id
-  }
-
   ingress {
     external_enabled = true
     target_port      = 8080
@@ -328,17 +311,12 @@ resource "azurerm_container_app" "api" {
         name  = "S3_REGION"
         value = local.aws.aws_region
       }
+      # Secrets are NOT in the configuration: the API reads them from Key Vault
+      # at startup with its managed identity (api/src/lib/secrets.js).
+      # (Express environments do not support Key Vault secret references.)
       env {
-        name        = "AWS_ACCESS_KEY_ID"
-        secret_name = "aws-access-key-id"
-      }
-      env {
-        name        = "AWS_SECRET_ACCESS_KEY"
-        secret_name = "aws-secret-access-key"
-      }
-      env {
-        name        = "WEBHOOK_SECRET"
-        secret_name = "webhook-secret"
+        name  = "KEY_VAULT_URL"
+        value = azurerm_key_vault.main.vault_uri
       }
 
       liveness_probe {
@@ -353,8 +331,14 @@ resource "azurerm_container_app" "api" {
     ignore_changes = [template[0].container[0].image]
   }
 
-  depends_on = [time_sleep.api_rbac, azurerm_cosmosdb_sql_role_assignment.api]
-  tags       = local.tags
+  depends_on = [
+    time_sleep.api_rbac,
+    azurerm_cosmosdb_sql_role_assignment.api,
+    azurerm_key_vault_secret.aws_access_key_id,
+    azurerm_key_vault_secret.aws_secret_access_key,
+    azurerm_key_vault_secret.webhook_secret,
+  ]
+  tags = local.tags
 }
 
 locals {

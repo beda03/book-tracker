@@ -41,7 +41,7 @@ flowchart LR
   user -- gtag events --> ga
   user -- "REST + Bearer token" --> func
   func -- managed identity --> cosmos
-  func -- "KV references (managed identity)" --> kv
+  func -- "read secrets at startup (managed identity)" --> kv
   func -- "presigned PUT/GET URLs" --> s3
   user -- "PUT photo (presigned)" --> s3
   s3 -- "ObjectCreated event" --> lambda
@@ -97,7 +97,7 @@ flowchart LR
 ## Security & secrets
 
 - **No secrets in code, repo, or plain app settings.**
-  - AWS presigner access key + webhook HMAC key → **Azure Key Vault**, referenced as Container App secrets (`keyVaultUrl`) and resolved via its **user-assigned managed identity**.
+  - AWS presigner access key + webhook HMAC key → **Azure Key Vault**, read by the API **at startup from Key Vault with its user-assigned managed identity** (`api/src/lib/secrets.js`) and kept only in memory. The Container App configuration holds just the vault URL. (Our Container Apps environment is an *Express* environment, which does not support Key Vault secret references.)
   - Webhook HMAC key on the AWS side → **SSM Parameter Store SecureString**, read by the Lambda's IAM role.
   - Cosmos DB and the container registry use **managed identity** (no connection strings, keys or registry passwords; ACR admin user disabled).
   - The Lambda reads the API callback URL from SSM (`/booktracker/webhook-url`), written by the Azure stack once the Container App exists.
