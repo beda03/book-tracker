@@ -25,7 +25,9 @@ test('patch rejects pages beyond the book and empty bodies', () => {
 });
 
 test('upload request only accepts images', () => {
-  assert.deepEqual(parseUploadRequest({ contentType: 'image/png', page: 12 }, ALLOWED_TYPES), { contentType: 'image/png', page: 12 });
+  assert.deepEqual(parseUploadRequest({ contentType: 'image/png', page: 12, text: ' To be, or not to be ' }, ALLOWED_TYPES), { contentType: 'image/png', page: 12, text: 'To be, or not to be' });
+  assert.equal(parseUploadRequest({ contentType: 'image/jpeg' }, ALLOWED_TYPES).text, undefined);
+  assert.throws(() => parseUploadRequest({ contentType: 'image/jpeg', text: 'x'.repeat(2001) }, ALLOWED_TYPES), /text/);
   assert.throws(() => parseUploadRequest({ contentType: 'application/pdf' }, ALLOWED_TYPES), /contentType/);
   assert.throws(() => parseUploadRequest({ contentType: 'toString' }, ALLOWED_TYPES), /contentType/);
 });

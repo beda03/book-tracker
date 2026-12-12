@@ -3,12 +3,13 @@ import { api } from './api.js';
 import { track } from './analytics.js';
 import { Progress } from './BookList.jsx';
 
-const MAX_BYTES = 5 * 1024 * 1024; // Rekognition DetectText limit for S3 images
+const MAX_BYTES = 5 * 1024 * 1024; // same limit is enforced by the Lambda
 
 export default function BookDetail({ book, onBack, onChange }) {
   const [page, setPage] = useState(book.currentPage);
   const [quotes, setQuotes] = useState([]);
   const [quotePage, setQuotePage] = useState('');
+  const [quoteText, setQuoteText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const fileRef = useRef();
@@ -43,10 +44,11 @@ export default function BookDetail({ book, onBack, onChange }) {
     if (file.size > MAX_BYTES) return setError('Image must be smaller than 5 MB.');
     setBusy(true);
     try {
-      await api.uploadQuote(book.id, file, Number(quotePage));
+      await api.uploadQuote(book.id, file, Number(quotePage), quoteText.trim());
       track('upload_quote', { book_title: book.title, file_kb: Math.round(file.size / 1024) });
       fileRef.current.value = '';
       setQuotePage('');
+      setQuoteText('');
       await loadQuotes();
     } catch (err) {
       setError(err.message);
@@ -80,8 +82,9 @@ export default function BookDetail({ book, onBack, onChange }) {
 
       <section className="card">
         <h3>Save a passage</h3>
-        <p className="muted">Take a photo of a page — text is extracted automatically (AWS Lambda + Rekognition).</p>
+        <p className="muted">Take a photo of the page and type the lines you liked. The photo is checked and a thumbnail is generated automatically (AWS Lambda).</p>
         <form className="row" onSubmit={upload}>
+          <textarea placeholder="The passage you liked (optional)" maxLength={2000} value={quoteText} onChange={(e) => setQuoteText(e.target.value)} />
           <input type="file" accept="image/jpeg,image/png" ref={fileRef} required />
           <input type="number" min="1" placeholder="Page (optional)" value={quotePage} onChange={(e) => setQuotePage(e.target.value)} />
           <button className="primary" disabled={busy}>{busy ? 'Uploading…' : 'Upload'}</button>
@@ -92,13 +95,18 @@ export default function BookDetail({ book, onBack, onChange }) {
       <ul className="quotes">
         {quotes.map((q) => (
           <li key={q.id} className="card">
-            <img src={q.imageUrl} alt="page" />
+            {q.thumbnailUrl ? (
+              <a href={q.imageUrl} target="_blank" rel="noreferrer" title="Open full photo">
+                <img src={q.thumbnailUrl} alt="page thumbnail" />
+              </a>
+            ) : (
+              <div className="placeholder">{q.status === 'failed' ? 'Invalid image' : 'Generating thumbnail…'}</div>
+            )}
             <div>
               {q.page && <span className="muted">p. {q.page} · </span>}
               <span className={`badge ${q.status}`}>{q.status}</span>
-              <blockquote>
-                {q.status === 'processing' ? 'Extracting text…' : q.text || 'No text detected.'}
-              </blockquote>
+              {q.width && <span className="muted"> · {q.width}×{q.height}px</span>}
+              {q.text && <blockquote>{q.text}</blockquote>}
             </div>
           </li>
         ))}

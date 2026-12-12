@@ -15,6 +15,7 @@ fi
 
 case "$stack" in
   aws)
+    "$(dirname "$0")/build-lambda.sh"
     terraform -chdir="$dir" init -input=false \
       -backend-config="bucket=$TF_STATE_BUCKET" \
       -backend-config="key=aws/terraform.tfstate" \

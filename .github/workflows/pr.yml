@@ -55,8 +55,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Lambda - unit tests
-        working-directory: lambda/quote-ocr
-        run: python -m unittest discover -s tests -v
+        working-directory: lambda/page-thumbnail
+        run: |
+          pip install -r requirements.txt
+          python -m unittest discover -s tests -v
 
   secret-scan:
     name: Secret scan (gitleaks)

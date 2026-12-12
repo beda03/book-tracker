@@ -1,9 +1,9 @@
 # 📚 Book Tracker — a multi-cloud reading tracker (Azure + AWS)
 
 Users sign in with **Microsoft Entra ID**, add the books they are reading, update their
-reading progress, and **upload a photo of a page they liked**. The upload lands in a private
-**AWS S3** bucket, which **triggers an AWS Lambda** that extracts the text with Amazon
-Rekognition and calls back the **Azure API**, which stores the quote in **Cosmos DB**.
+reading progress, and **save passages they liked together with a photo of the page**. The photo
+lands in a private **AWS S3** bucket, which **triggers an AWS Lambda** that validates the image,
+writes a thumbnail back to S3 and calls back the **Azure API**, which updates the quote in **Cosmos DB**.
 
 > 🎬 **Demo video:** _TODO – add YouTube (unlisted) / Drive link_
 > 🌐 **Live URL:** _TODO – `https://<name>.azurestaticapps.net` (destroyed after the recording)_
@@ -29,10 +29,9 @@ flowchart LR
     appi[App Insights]
   end
 
-  subgraph AWS
+  subgraph AWS [AWS eu-north-1]
     s3[(S3 private bucket<br/>uploads/)]
-    lambda[Lambda quote-ocr<br/>S3 ObjectCreated trigger]
-    rek[Rekognition<br/>DetectText]
+    lambda[Lambda page-thumbnail<br/>S3 ObjectCreated trigger<br/>Python + Pillow]
     ssm[SSM Parameter Store<br/>SecureString]
   end
 
@@ -45,7 +44,7 @@ flowchart LR
   func -- "presigned PUT/GET URLs" --> s3
   user -- "PUT photo (presigned)" --> s3
   s3 -- "ObjectCreated event" --> lambda
-  lambda --> rek
+  lambda -- "thumbnails/" --> s3
   lambda -- read HMAC key --> ssm
   lambda -- "HMAC-signed webhook" --> func
   func -.-> appi
@@ -57,11 +56,16 @@ flowchart LR
 2. API creates a `processing` quote in **Cosmos DB** and returns an **S3 presigned PUT URL** (5 min).
 3. Browser uploads the photo **directly to the private S3 bucket** (AWS).
 4. `s3:ObjectCreated` **event triggers the Lambda** (not HTTP).
-5. Lambda runs **Rekognition DetectText**, then calls the Azure webhook
+5. Lambda checks the file really is a JPEG/PNG (deletes it otherwise), writes a 480 px
+   thumbnail to `thumbnails/`, then calls the Azure webhook
    `POST /api/internal/quotes/processed`, signed with **HMAC-SHA256** + timestamp (replay protection).
-6. API verifies the signature and marks the quote `ready` with the extracted text; the UI polls and shows it.
+6. API verifies the signature and marks the quote `ready` (thumbnail key + image size); the UI polls and shows the thumbnail.
 
 ## Which component runs where, and why
+
+> **Region:** all AWS resources run in **eu-north-1 (Stockholm)** — the AWS account is a member of an
+> organisation whose SCP only allows that region. This is also why the Lambda produces thumbnails
+> instead of OCR: Amazon Rekognition is not offered in eu-north-1.
 
 | Component | Cloud | Service | Why |
 |---|---|---|---|
@@ -71,8 +75,7 @@ flowchart LR
 | Authentication | Azure | Microsoft Entra ID (SPA + API app registrations) | Required; API validates v2 access tokens (signature/JWKS, `iss`, `aud`, `exp`, `scp`) |
 | Secrets (Azure side) | Azure | Key Vault (RBAC) | App settings only contain `@Microsoft.KeyVault(...)` references |
 | Object storage | AWS | S3 (private, Block Public Access, SSE) | Cheap durable storage + native event notifications; only presigned URLs are used |
-| Event-driven function | AWS | Lambda (Python 3.12), S3 `ObjectCreated` trigger | Required non-HTTP trigger; pairs naturally with S3 and Rekognition |
-| OCR | AWS | Rekognition DetectText | Fully managed, pay-per-image, called with an IAM role (no keys) |
+| Event-driven function | AWS | Lambda (Python 3.12 + Pillow), S3 `ObjectCreated` trigger | Required non-HTTP trigger; validates uploads and produces thumbnails next to the data |
 | Secrets (AWS side) | AWS | SSM Parameter Store SecureString | Free (vs. Secrets Manager $0.40/secret/month), KMS-encrypted |
 | Analytics | Google | GA4 (gtag.js) | Required; custom events below |
 | Observability | Azure | Application Insights + Log Analytics (0.5 GB/day cap) | Free 5 GB/month |
@@ -97,11 +100,12 @@ flowchart LR
 ```
 frontend/              React + Vite, MSAL.js (Entra sign-in), GA4
 api/                   Azure Functions (Node 22): books, quotes, webhook + tests
-lambda/quote-ocr/      AWS Lambda (Python): Rekognition OCR + signed webhook + tests
+lambda/page-thumbnail/ AWS Lambda (Python + Pillow): image validation, thumbnail, signed webhook + tests
 infra/bootstrap/       one-time: remote state backends + GitHub OIDC on both clouds (local state)
 infra/aws/             S3, Lambda, S3 trigger, SSM, IAM, AWS budget       (state: S3)
 infra/azure/           SWA, Functions, Cosmos, Key Vault, Entra apps, App Insights, Azure budget (state: Azure Blob)
 scripts/tf.sh          init (remote backend) + validate + plan/apply/destroy
+scripts/build-lambda.sh  packages the Lambda with Pillow for the Linux runtime
 .github/workflows/     pr.yml (checks + plan), deploy.yml (apply + deploy), destroy.yml (manual)
 ```
 
@@ -173,7 +177,6 @@ cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://loc
 | Storage accounts (Functions + tfstate) | per GB / operation | ~ $0.05 |
 | S3 (uploads + tfstate) | per GB / request | < $0.05 |
 | Lambda | 1M requests/month free | $0 |
-| Rekognition DetectText | ~$0.001 / image | ~ $0.10 for demo usage |
 | SSM Parameter Store (standard) | free | $0 |
 | **Total** | | **< $1 / month (well under the $30 limit)** |
 
@@ -191,7 +194,7 @@ cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://loc
 
 - Replace the AWS presigner access key with **keyless federation** (Azure managed identity → AWS `AssumeRoleWithWebIdentity`).
 - Least-privilege IAM policy for the GitHub deploy role instead of `AdministratorAccess`.
-- Image thumbnails + content moderation in the Lambda; dead-letter queue for failed events.
+- OCR of the page photo (Rekognition/Textract) once a region offering it is allowed; dead-letter queue for failed events.
 - Staging environment with its own state and manual approval before production.
 - Custom domain + CSP headers on Static Web Apps.
 

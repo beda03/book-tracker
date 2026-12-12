@@ -1,6 +1,6 @@
 # -----------------------------------------------------------------------------
-# AWS STACK: private S3 bucket for page photos, event-driven Lambda (OCR with
-# Rekognition), SSM SecureString for the webhook secret, a narrowly-scoped IAM
+# AWS STACK (eu-north-1): private S3 bucket for page photos, event-driven Lambda
+# (validates the upload + writes a thumbnail), SSM SecureString for the webhook secret, a narrowly-scoped IAM
 # user the Azure API uses to presign S3 URLs, and a budget alert.
 # Applied BEFORE the Azure stack (the Azure stack reads this stack's outputs).
 # -----------------------------------------------------------------------------
@@ -92,12 +92,13 @@ resource "aws_ssm_parameter" "webhook_secret" {
   value       = random_password.webhook.result
 }
 
-# ============================ Lambda (OCR) ===================================
+# ========================= Lambda (page thumbnail) ===========================
 
+# lambda/page-thumbnail/build is produced by scripts/build-lambda.sh (app.py + Pillow)
 data "archive_file" "lambda" {
   type        = "zip"
-  source_file = "${path.module}/../../lambda/quote-ocr/app.py"
-  output_path = "${path.module}/build/quote-ocr.zip"
+  source_dir  = "${path.module}/../../lambda/page-thumbnail/build"
+  output_path = "${path.module}/build/page-thumbnail.zip"
 }
 
 data "aws_iam_policy_document" "lambda_trust" {
@@ -111,20 +112,20 @@ data "aws_iam_policy_document" "lambda_trust" {
 }
 
 resource "aws_iam_role" "lambda" {
-  name               = "${local.name}-quote-ocr"
+  name               = "${local.name}-page-thumbnail"
   assume_role_policy = data.aws_iam_policy_document.lambda_trust.json
 }
 
 data "aws_iam_policy_document" "lambda" {
   statement {
-    sid       = "ReadUploads"
-    actions   = ["s3:GetObject"]
+    sid       = "ReadAndRejectUploads"
+    actions   = ["s3:GetObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.uploads.arn}/uploads/*"]
   }
   statement {
-    sid       = "Ocr"
-    actions   = ["rekognition:DetectText"]
-    resources = ["*"] # DetectText does not support resource-level permissions
+    sid       = "WriteThumbnails"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.uploads.arn}/thumbnails/*"]
   }
   statement {
     sid       = "ReadWebhookSecret"
@@ -139,25 +140,25 @@ data "aws_iam_policy_document" "lambda" {
 }
 
 resource "aws_iam_role_policy" "lambda" {
-  name   = "quote-ocr"
+  name   = "page-thumbnail"
   role   = aws_iam_role.lambda.id
   policy = data.aws_iam_policy_document.lambda.json
 }
 
 resource "aws_cloudwatch_log_group" "lambda" {
-  name              = "/aws/lambda/${local.name}-quote-ocr"
+  name              = "/aws/lambda/${local.name}-page-thumbnail"
   retention_in_days = 7
 }
 
-resource "aws_lambda_function" "quote_ocr" {
-  function_name    = "${local.name}-quote-ocr"
+resource "aws_lambda_function" "page_thumbnail" {
+  function_name    = "${local.name}-page-thumbnail"
   role             = aws_iam_role.lambda.arn
   runtime          = "python3.12"
   handler          = "app.handler"
   filename         = data.archive_file.lambda.output_path
   source_code_hash = data.archive_file.lambda.output_base64sha256
   timeout          = 30
-  memory_size      = 256
+  memory_size      = 512
 
   environment {
     variables = {
@@ -174,7 +175,7 @@ resource "aws_lambda_function" "quote_ocr" {
 resource "aws_lambda_permission" "s3" {
   statement_id  = "AllowS3Invoke"
   action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.quote_ocr.function_name
+  function_name = aws_lambda_function.page_thumbnail.function_name
   principal     = "s3.amazonaws.com"
   source_arn    = aws_s3_bucket.uploads.arn
 }
@@ -182,7 +183,7 @@ resource "aws_lambda_permission" "s3" {
 resource "aws_s3_bucket_notification" "uploads" {
   bucket = aws_s3_bucket.uploads.id
   lambda_function {
-    lambda_function_arn = aws_lambda_function.quote_ocr.arn
+    lambda_function_arn = aws_lambda_function.page_thumbnail.arn
     events              = ["s3:ObjectCreated:*"]
     filter_prefix       = "uploads/"
   }
@@ -200,7 +201,7 @@ resource "aws_iam_user" "presigner" {
 data "aws_iam_policy_document" "presigner" {
   statement {
     actions   = ["s3:PutObject", "s3:GetObject"]
-    resources = ["${aws_s3_bucket.uploads.arn}/uploads/*"]
+    resources = ["${aws_s3_bucket.uploads.arn}/uploads/*", "${aws_s3_bucket.uploads.arn}/thumbnails/*"]
   }
 }
 

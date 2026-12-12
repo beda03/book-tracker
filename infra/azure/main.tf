@@ -79,13 +79,13 @@ resource "azurerm_application_insights" "main" {
 # ======================== Cosmos DB (free tier) ==============================
 
 resource "azurerm_cosmosdb_account" "main" {
-  name                          = "cosmos-${local.name}"
-  resource_group_name           = azurerm_resource_group.main.name
-  location                      = azurerm_resource_group.main.location
-  offer_type                    = "Standard"
-  kind                          = "GlobalDocumentDB"
-  free_tier_enabled             = true # 1000 RU/s + 25 GB free (one per subscription)
-  local_authentication_disabled = true # no keys at all: Entra ID RBAC only
+  name                         = "cosmos-${local.name}"
+  resource_group_name          = azurerm_resource_group.main.name
+  location                     = azurerm_resource_group.main.location
+  offer_type                   = "Standard"
+  kind                         = "GlobalDocumentDB"
+  free_tier_enabled            = true  # 1000 RU/s + 25 GB free (one per subscription)
+  local_authentication_enabled = false # no keys at all: Entra ID RBAC only
 
   capacity {
     total_throughput_limit = 1000 # never exceed the free allowance
@@ -135,7 +135,7 @@ resource "azurerm_key_vault" "main" {
   location                   = azurerm_resource_group.main.location
   tenant_id                  = data.azurerm_client_config.current.tenant_id
   sku_name                   = "standard"
-  enable_rbac_authorization  = true
+  rbac_authorization_enabled = true
   soft_delete_retention_days = 7
   purge_protection_enabled   = false
   tags                       = local.tags

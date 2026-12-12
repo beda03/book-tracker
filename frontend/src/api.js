@@ -24,10 +24,10 @@ export const api = {
   listQuotes: (bookId) => call(`/books/${bookId}/quotes`),
 
   /** 1) ask Azure API for a presigned URL, 2) PUT the photo straight to private S3 (AWS). */
-  async uploadQuote(bookId, file, page) {
+  async uploadQuote(bookId, file, page, text) {
     const { uploadUrl, contentType } = await call(`/books/${bookId}/quotes/upload-url`, {
       method: 'POST',
-      body: { contentType: file.type, page: page || undefined },
+      body: { contentType: file.type, page: page || undefined, text: text || undefined },
     });
     const res = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: file });
     if (!res.ok) throw new Error(`Upload failed (HTTP ${res.status})`);

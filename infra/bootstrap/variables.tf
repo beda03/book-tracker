@@ -32,6 +32,7 @@ variable "azure_location" {
 }
 
 variable "aws_region" {
-  type    = string
-  default = "eu-central-1"
+  description = "The AWS organisation SCP only allows eu-north-1 (Stockholm)"
+  type        = string
+  default     = "eu-north-1"
 }
