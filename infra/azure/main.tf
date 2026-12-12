@@ -15,6 +15,7 @@ terraform {
     random  = { source = "hashicorp/random", version = "~> 3.6" }
     time    = { source = "hashicorp/time", version = "~> 0.12" }
     aws     = { source = "hashicorp/aws", version = "~> 6.0" }
+    azapi   = { source = "Azure/azapi", version = "~> 2.4" }
   }
   # resource_group_name / storage_account_name / container_name / key are
   # passed with -backend-config (see workflows). Auth: OIDC + Entra ID.
@@ -226,19 +227,40 @@ resource "time_sleep" "api_rbac" {
   create_duration = "60s"
 }
 
-resource "azurerm_container_app_environment" "main" {
-  name                       = "cae-${local.name}"
-  resource_group_name        = azurerm_resource_group.main.name
-  location                   = azurerm_resource_group.main.location
-  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
-  tags                       = local.tags
+# Created with azapi so the environment mode can be set explicitly. Without it
+# Azure now creates an "Express" environment, which cannot pull private ACR
+# images with a managed identity or use Key Vault secret references.
+resource "azapi_resource" "cae" {
+  type      = "Microsoft.App/managedEnvironments@2025-01-01"
+  name      = "cae-${local.name}-wp"
+  parent_id = azurerm_resource_group.main.id
+  location  = azurerm_resource_group.main.location
+  tags      = local.tags
+
+  body = {
+    properties = {
+      environmentMode = "WorkloadProfiles"
+      workloadProfiles = [
+        { name = "Consumption", workloadProfileType = "Consumption" } # serverless, scale to zero
+      ]
+      appLogsConfiguration = {
+        destination = "log-analytics"
+        logAnalyticsConfiguration = {
+          customerId = azurerm_log_analytics_workspace.main.workspace_id
+          sharedKey  = azurerm_log_analytics_workspace.main.primary_shared_key
+        }
+      }
+    }
+  }
+  schema_validation_enabled = false # environmentMode is newer than the bundled schema
 }
 
 resource "azurerm_container_app" "api" {
   name                         = "ca-${local.name}-api"
   resource_group_name          = azurerm_resource_group.main.name
-  container_app_environment_id = azurerm_container_app_environment.main.id
+  container_app_environment_id = azapi_resource.cae.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
 
   identity {
     type         = "UserAssigned"

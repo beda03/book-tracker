@@ -77,7 +77,9 @@ flowchart LR
 > App Service plan ("not allowed to create or update the serverfarm" for Flex Consumption and
 > Consumption; no quota for Free F1), in every allowed region. The API therefore runs as a small Node
 > container on Azure Container Apps (consumption, scales to zero). The required event-driven
-> serverless function is the AWS Lambda.
+> serverless function is the AWS Lambda. The Container Apps environment is created with `azapi` in
+> **WorkloadProfiles** mode (Consumption profile only): by default Azure now creates an *Express*
+> environment, which cannot pull private ACR images with a managed identity.
 
 | Component | Cloud | Service | Why |
 |---|---|---|---|
@@ -97,7 +99,7 @@ flowchart LR
 ## Security & secrets
 
 - **No secrets in code, repo, or plain app settings.**
-  - AWS presigner access key + webhook HMAC key → **Azure Key Vault**, read by the API **at startup from Key Vault with its user-assigned managed identity** (`api/src/lib/secrets.js`) and kept only in memory. The Container App configuration holds just the vault URL. (Our Container Apps environment is an *Express* environment, which does not support Key Vault secret references.)
+  - AWS presigner access key + webhook HMAC key → **Azure Key Vault**, read by the API **at startup from Key Vault with its user-assigned managed identity** (`api/src/lib/secrets.js`) and kept only in memory. The Container App configuration holds just the vault URL.
   - Webhook HMAC key on the AWS side → **SSM Parameter Store SecureString**, read by the Lambda's IAM role.
   - Cosmos DB and the container registry use **managed identity** (no connection strings, keys or registry passwords; ACR admin user disabled).
   - The Lambda reads the API callback URL from SSM (`/booktracker/webhook-url`), written by the Azure stack once the Container App exists.
