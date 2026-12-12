@@ -22,7 +22,7 @@ env:
   TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
   TF_STATE_RG: ${{ vars.TF_STATE_RG }}
   TF_STATE_SA: ${{ vars.TF_STATE_SA }}
-  CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+  TF_VAR_cors_allowed_origins: ${{ vars.CORS_ALLOWED_ORIGINS || '["http://localhost:5173"]' }}
   TF_VAR_suffix: ${{ vars.PROJECT_SUFFIX }}
   TF_VAR_aws_region: ${{ vars.AWS_REGION }}
   TF_VAR_location: ${{ vars.AZURE_LOCATION }}

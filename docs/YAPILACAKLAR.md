@@ -76,7 +76,7 @@ terraform output github_variables
 ## 10. Demo videosu (en fazla 10 dakika)
 - [ ] 1 dk: fikir ve mimari diyagram
 - [ ] 4 dk: giriş, kitap ekleme ve ilerleme, fotoğraf yükleme, AWS CloudWatch'ta Lambda log'u, S3'teki thumbnails/ klasörü, thumbnail'in uygulamada görünmesi, GA4 Realtime
-- [ ] 4 dk: Terraform kodu, PR'daki plan yorumu, merge sonrası deploy, Key Vault'taki secret'lar ve SSM parametresi, Container App secret'larındaki Key Vault referansları
+- [ ] 4 dk: Terraform kodu, PR'daki plan yorumu, merge sonrası deploy, Key Vault'taki secret'lar ve SSM parametresi, API'nin açılışta managed identity ile Key Vault'tan secret okuması
 - [ ] 1 dk: maliyet ekranı ve neler geliştirilebilir (README'de liste var)
 - [ ] YouTube'a unlisted olarak yükle, linki README'ye ekle
 
