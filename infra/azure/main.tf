@@ -231,7 +231,7 @@ resource "time_sleep" "api_rbac" {
 # Azure now creates an "Express" environment, which cannot pull private ACR
 # images with a managed identity or use Key Vault secret references.
 resource "azapi_resource" "cae" {
-  type      = "Microsoft.App/managedEnvironments@2025-01-01"
+  type      = "Microsoft.App/managedEnvironments@2026-07-01"
   name      = "cae-${local.name}-wp"
   parent_id = azurerm_resource_group.main.id
   location  = azurerm_resource_group.main.location
