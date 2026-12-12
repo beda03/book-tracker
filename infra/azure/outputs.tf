@@ -10,24 +10,12 @@ output "api_base_url" {
   value = "https://${azurerm_function_app_flex_consumption.api.default_hostname}/api"
 }
 
-output "static_web_app_name" {
-  value = azurerm_static_web_app.web.name
+output "web_storage_account" {
+  value = azurerm_storage_account.web.name
 }
 
-output "static_web_app_url" {
-  value = "https://${azurerm_static_web_app.web.default_host_name}"
-}
-
-output "tenant_id" {
-  value = data.azurerm_client_config.current.tenant_id
-}
-
-output "spa_client_id" {
-  value = azuread_application.spa.client_id
-}
-
-output "api_scope" {
-  value = "api://${azuread_application.api.client_id}/access_as_user"
+output "web_url" {
+  value = local.web_origin
 }
 
 output "key_vault_name" {

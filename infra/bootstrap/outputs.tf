@@ -12,5 +12,8 @@ output "github_variables" {
     TF_STATE_BUCKET       = aws_s3_bucket.tfstate.bucket
     PROJECT_SUFFIX        = var.suffix
     AZURE_LOCATION        = var.azure_location
+    API_CLIENT_ID         = azuread_application.api.client_id
+    SPA_CLIENT_ID         = azuread_application.spa.client_id
+    API_SCOPE             = "api://${azuread_application.api.client_id}/access_as_user"
   }
 }

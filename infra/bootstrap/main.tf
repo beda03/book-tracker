@@ -4,6 +4,10 @@
 # Creates what the CI/CD pipeline itself needs before it can run:
 #   - remote state backends (Azure Storage + S3)
 #   - GitHub Actions OIDC trust on both clouds
+#   - the Entra ID app registrations used for user sign-in (SPA + API).
+#     They live here because creating app registrations from the pipeline
+#     needs a Graph permission with tenant-admin consent, which a student in
+#     a university tenant cannot grant. Users may create apps themselves.
 # Uses LOCAL state on purpose (chicken-and-egg). See README "Manually created".
 # -----------------------------------------------------------------------------
 
@@ -13,6 +17,7 @@ terraform {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.30" }
     azuread = { source = "hashicorp/azuread", version = "~> 3.4" }
     aws     = { source = "hashicorp/aws", version = "~> 6.0" }
+    random  = { source = "hashicorp/random", version = "~> 3.6" }
   }
 }
 
@@ -70,14 +75,6 @@ resource "azurerm_storage_container" "tfstate" {
 resource "azuread_application" "github" {
   display_name = "github-actions-${var.project}"
   owners       = [data.azurerm_client_config.current.object_id]
-
-  required_resource_access {
-    resource_app_id = data.azuread_application_published_app_ids.well_known.result["MicrosoftGraph"]
-    resource_access {
-      id   = data.azuread_service_principal.msgraph.app_role_ids["Application.ReadWrite.OwnedBy"]
-      type = "Role"
-    }
-  }
 }
 
 resource "azuread_service_principal" "github" {
@@ -131,17 +128,75 @@ resource "azurerm_role_assignment" "github_state" {
   principal_id         = azuread_service_principal.github.object_id
 }
 
-# Graph permission so the pipeline can create the app registrations it owns
-data "azuread_application_published_app_ids" "well_known" {}
+# ===================== Entra ID app registrations (sign-in) ==================
 
-data "azuread_service_principal" "msgraph" {
-  client_id = data.azuread_application_published_app_ids.well_known.result["MicrosoftGraph"]
+resource "random_uuid" "scope_access_as_user" {}
+
+# --- API (resource) ---
+resource "azuread_application" "api" {
+  display_name     = "${var.project}-${var.suffix}-api"
+  sign_in_audience = "AzureADMyOrg"
+  owners           = [data.azurerm_client_config.current.object_id]
+
+  api {
+    requested_access_token_version = 2
+
+    oauth2_permission_scope {
+      id                         = random_uuid.scope_access_as_user.result
+      value                      = "access_as_user"
+      type                       = "User"
+      enabled                    = true
+      admin_consent_display_name = "Access Book Tracker API"
+      admin_consent_description  = "Allows the app to call the Book Tracker API as the signed-in user."
+      user_consent_display_name  = "Access Book Tracker API"
+      user_consent_description   = "Allows the app to manage your books and quotes."
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [identifier_uris] # managed by azuread_application_identifier_uri
+  }
 }
 
-resource "azuread_app_role_assignment" "github_graph" {
-  app_role_id         = data.azuread_service_principal.msgraph.app_role_ids["Application.ReadWrite.OwnedBy"]
-  principal_object_id = azuread_service_principal.github.object_id
-  resource_object_id  = data.azuread_service_principal.msgraph.object_id
+resource "azuread_application_identifier_uri" "api" {
+  application_id = azuread_application.api.id
+  identifier_uri = "api://${azuread_application.api.client_id}"
+}
+
+resource "azuread_service_principal" "api" {
+  client_id = azuread_application.api.client_id
+  owners    = [data.azurerm_client_config.current.object_id]
+}
+
+# --- SPA (client) ---
+resource "azuread_application" "spa" {
+  display_name     = "${var.project}-${var.suffix}-spa"
+  sign_in_audience = "AzureADMyOrg"
+  owners           = [data.azurerm_client_config.current.object_id]
+
+  single_page_application {
+    redirect_uris = var.spa_redirect_uris
+  }
+
+  required_resource_access {
+    resource_app_id = azuread_application.api.client_id
+    resource_access {
+      id   = random_uuid.scope_access_as_user.result
+      type = "Scope"
+    }
+  }
+}
+
+resource "azuread_service_principal" "spa" {
+  client_id = azuread_application.spa.client_id
+  owners    = [data.azurerm_client_config.current.object_id]
+}
+
+# Users are not asked to consent to our own API (owner can pre-authorize)
+resource "azuread_application_pre_authorized" "spa" {
+  application_id       = azuread_application.api.id
+  authorized_client_id = azuread_application.spa.client_id
+  permission_ids       = [random_uuid.scope_access_as_user.result]
 }
 
 # ================================ AWS ========================================

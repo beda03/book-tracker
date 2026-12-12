@@ -1,7 +1,8 @@
 # -----------------------------------------------------------------------------
-# AZURE STACK: Static Web App (front end), Function App (API, Flex Consumption),
-# Cosmos DB (free tier, keyless RBAC), Key Vault (secrets), Entra ID app
-# registrations (SPA + API), Application Insights and a budget alert.
+# AZURE STACK (germanywestcentral): Storage static website (front end),
+# Function App (API, Flex Consumption), Cosmos DB (free tier, keyless RBAC),
+# Key Vault (secrets), Application Insights and a budget alert.
+# The Entra ID app registrations come from infra/bootstrap (see README).
 # Reads the AWS stack outputs (bucket, presigner key, webhook secret) from the
 # AWS remote state and stores the secret ones in Key Vault.
 # -----------------------------------------------------------------------------
@@ -10,7 +11,6 @@ terraform {
   required_version = ">= 1.10"
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.30" }
-    azuread = { source = "hashicorp/azuread", version = "~> 3.4" }
     random  = { source = "hashicorp/random", version = "~> 3.6" }
     time    = { source = "hashicorp/time", version = "~> 0.12" }
   }
@@ -27,11 +27,8 @@ provider "azurerm" {
   }
 }
 
-provider "azuread" {}
-
 data "azurerm_client_config" "current" {}
 data "azurerm_subscription" "current" {}
-data "azuread_client_config" "current" {}
 
 data "terraform_remote_state" "aws" {
   backend = "s3"
@@ -229,7 +226,7 @@ resource "azurerm_function_app_flex_consumption" "api" {
   site_config {
     cors {
       allowed_origins = [
-        "https://${azurerm_static_web_app.web.default_host_name}",
+        local.web_origin,
         "http://localhost:5173",
       ]
     }
@@ -240,7 +237,7 @@ resource "azurerm_function_app_flex_consumption" "api" {
 
     # Entra ID token validation
     ENTRA_TENANT_ID = data.azurerm_client_config.current.tenant_id
-    API_CLIENT_ID   = azuread_application.api.client_id
+    API_CLIENT_ID   = var.api_client_id
 
     # Cosmos DB (keyless: managed identity)
     COSMOS_ENDPOINT = azurerm_cosmosdb_account.main.endpoint
@@ -294,89 +291,38 @@ resource "azurerm_cosmosdb_sql_role_assignment" "func" {
   scope               = azurerm_cosmosdb_account.main.id
 }
 
-# ===================== Static Web App (front end) ============================
+# ================= Front end: Storage static website =========================
+# Static Web Apps Free is not offered in the regions the Azure for Students
+# policy allows, so the SPA is served by a Storage account static website.
 
-resource "azurerm_static_web_app" "web" {
-  name                = "swa-${local.name}"
-  resource_group_name = azurerm_resource_group.main.name
-  location            = var.swa_location # Free tier is only offered in a few regions
-  sku_tier            = "Free"
-  sku_size            = "Free"
-  tags                = local.tags
+resource "azurerm_storage_account" "web" {
+  name                            = "st${var.project}web${var.suffix}"
+  resource_group_name             = azurerm_resource_group.main.name
+  location                        = azurerm_resource_group.main.location
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  account_kind                    = "StorageV2"
+  min_tls_version                 = "TLS1_2"
+  https_traffic_only_enabled      = true
+  allow_nested_items_to_be_public = false # the $web endpoint is still served anonymously
+  tags                            = local.tags
 }
 
-# ===================== Entra ID app registrations ============================
-
-resource "random_uuid" "scope_access_as_user" {}
-
-# --- API (resource) ---
-resource "azuread_application" "api" {
-  display_name     = "${local.name}-api"
-  sign_in_audience = "AzureADMyOrg"
-  owners           = [data.azuread_client_config.current.object_id]
-
-  api {
-    requested_access_token_version = 2
-
-    oauth2_permission_scope {
-      id                         = random_uuid.scope_access_as_user.result
-      value                      = "access_as_user"
-      type                       = "User"
-      enabled                    = true
-      admin_consent_display_name = "Access Book Tracker API"
-      admin_consent_description  = "Allows the app to call the Book Tracker API as the signed-in user."
-      user_consent_display_name  = "Access Book Tracker API"
-      user_consent_description   = "Allows the app to manage your books and quotes."
-    }
-  }
-
-  lifecycle {
-    ignore_changes = [identifier_uris] # managed by azuread_application_identifier_uri
-  }
+resource "azurerm_storage_account_static_website" "web" {
+  storage_account_id = azurerm_storage_account.web.id
+  index_document     = "index.html"
+  error_404_document = "index.html" # SPA fallback
 }
 
-resource "azuread_application_identifier_uri" "api" {
-  application_id = azuread_application.api.id
-  identifier_uri = "api://${azuread_application.api.client_id}"
+# The pipeline uploads the built front end with Entra ID auth (no account keys)
+resource "azurerm_role_assignment" "deployer_web" {
+  scope                = azurerm_storage_account.web.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = data.azurerm_client_config.current.object_id
 }
 
-resource "azuread_service_principal" "api" {
-  client_id = azuread_application.api.client_id
-  owners    = [data.azuread_client_config.current.object_id]
-}
-
-# --- SPA (client) ---
-resource "azuread_application" "spa" {
-  display_name     = "${local.name}-spa"
-  sign_in_audience = "AzureADMyOrg"
-  owners           = [data.azuread_client_config.current.object_id]
-
-  single_page_application {
-    redirect_uris = [
-      "https://${azurerm_static_web_app.web.default_host_name}/",
-      "http://localhost:5173/",
-    ]
-  }
-
-  required_resource_access {
-    resource_app_id = azuread_application.api.client_id
-    resource_access {
-      id   = random_uuid.scope_access_as_user.result
-      type = "Scope"
-    }
-  }
-}
-
-resource "azuread_service_principal" "spa" {
-  client_id = azuread_application.spa.client_id
-  owners    = [data.azuread_client_config.current.object_id]
-}
-
-# Users are not asked for consent for our own API
-resource "azuread_application_pre_authorized" "spa" {
-  application_id       = azuread_application.api.id
-  authorized_client_id = azuread_application.spa.client_id
-  permission_ids       = [random_uuid.scope_access_as_user.result]
+locals {
+  web_origin = trimsuffix(azurerm_storage_account.web.primary_web_endpoint, "/")
 }
 
 # ================================ Budget =====================================

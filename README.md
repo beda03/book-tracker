@@ -6,7 +6,7 @@ lands in a private **AWS S3** bucket, which **triggers an AWS Lambda** that vali
 writes a thumbnail back to S3 and calls back the **Azure API**, which updates the quote in **Cosmos DB**.
 
 > 🎬 **Demo video:** _TODO – add YouTube (unlisted) / Drive link_
-> 🌐 **Live URL:** _TODO – `https://<name>.azurestaticapps.net` (destroyed after the recording)_
+> 🌐 **Live URL:** _TODO – `https://<account>.z1.web.core.windows.net` (destroyed after the recording)_
 
 ---
 
@@ -20,9 +20,9 @@ flowchart LR
     ga[Google Analytics 4<br/>custom events]
   end
 
-  subgraph Azure
+  subgraph Azure [Azure germanywestcentral]
     entra[Microsoft Entra ID<br/>SPA + API app registrations]
-    swa[Static Web Apps<br/>React front end]
+    swa[Storage static website<br/>React front end]
     func[Azure Functions<br/>Flex Consumption API]
     cosmos[(Cosmos DB<br/>free tier)]
     kv[Key Vault]
@@ -63,16 +63,19 @@ flowchart LR
 
 ## Which component runs where, and why
 
+> **Azure region:** **germanywestcentral** — the Azure for Students subscription only allows
+> germanywestcentral, switzerlandnorth, italynorth, belgiumcentral and denmarkeast.
+>
 > **Region:** all AWS resources run in **eu-north-1 (Stockholm)** — the AWS account is a member of an
 > organisation whose SCP only allows that region. This is also why the Lambda produces thumbnails
 > instead of OCR: Amazon Rekognition is not offered in eu-north-1.
 
 | Component | Cloud | Service | Why |
 |---|---|---|---|
-| Web interface | Azure | Static Web Apps (Free) | Free static hosting + global CDN, simple deploy from GitHub Actions |
+| Web interface | Azure | Storage account static website (`$web`) | Static hosting for a few cents; Static Web Apps Free is not offered in the regions our subscription may use |
 | Backend API | Azure | Azure Functions, Flex Consumption (Node 22) | Scales to zero, monthly free grant, native managed identity for Key Vault and Cosmos |
 | Database | Azure | Cosmos DB for NoSQL (free tier, 1000 RU/s cap) | Free forever tier; **keyless** — local auth disabled, Entra RBAC only |
-| Authentication | Azure | Microsoft Entra ID (SPA + API app registrations) | Required; API validates v2 access tokens (signature/JWKS, `iss`, `aud`, `exp`, `scp`) |
+| Authentication | Azure | Microsoft Entra ID (SPA + API app registrations, created in `infra/bootstrap`) | Required; API validates v2 access tokens (signature/JWKS, `iss`, `aud`, `exp`, `scp`) |
 | Secrets (Azure side) | Azure | Key Vault (RBAC) | App settings only contain `@Microsoft.KeyVault(...)` references |
 | Object storage | AWS | S3 (private, Block Public Access, SSE) | Cheap durable storage + native event notifications; only presigned URLs are used |
 | Event-driven function | AWS | Lambda (Python 3.12 + Pillow), S3 `ObjectCreated` trigger | Required non-HTTP trigger; validates uploads and produces thumbnails next to the data |
@@ -88,7 +91,7 @@ flowchart LR
   - AWS presigner access key + webhook HMAC key → **Azure Key Vault**, referenced by the Function App and resolved via its **managed identity**.
   - Webhook HMAC key on the AWS side → **SSM Parameter Store SecureString**, read by the Lambda's IAM role.
   - Cosmos DB and the Functions storage account use **managed identity** (no connection strings / keys).
-  - The SWA deployment token is fetched at deploy time with `az` and masked — never stored in GitHub.
+  - The front end is uploaded to the `$web` container with Entra ID auth (`--auth-mode login`) — no storage keys.
 - **CI/CD uses OIDC** on both clouds (federated credentials on Azure, IAM OIDC provider + role on AWS); there are **no cloud credentials in GitHub secrets**.
 - Every pull request runs **gitleaks** over the full git history.
 - Per-user data isolation: Cosmos partition key is the Entra `oid`; every query is scoped to it.
@@ -101,9 +104,9 @@ flowchart LR
 frontend/              React + Vite, MSAL.js (Entra sign-in), GA4
 api/                   Azure Functions (Node 22): books, quotes, webhook + tests
 lambda/page-thumbnail/ AWS Lambda (Python + Pillow): image validation, thumbnail, signed webhook + tests
-infra/bootstrap/       one-time: remote state backends + GitHub OIDC on both clouds (local state)
+infra/bootstrap/       one-time: remote state backends, GitHub OIDC on both clouds, Entra app registrations (local state)
 infra/aws/             S3, Lambda, S3 trigger, SSM, IAM, AWS budget       (state: S3)
-infra/azure/           SWA, Functions, Cosmos, Key Vault, Entra apps, App Insights, Azure budget (state: Azure Blob)
+infra/azure/           website storage, Functions, Cosmos, Key Vault, App Insights, Azure budget (state: Azure Blob)
 scripts/tf.sh          init (remote backend) + validate + plan/apply/destroy
 scripts/build-lambda.sh  packages the Lambda with Pillow for the Linux runtime
 .github/workflows/     pr.yml (checks + plan), deploy.yml (apply + deploy), destroy.yml (manual)
@@ -114,7 +117,7 @@ scripts/build-lambda.sh  packages the Lambda with Pillow for the Linux runtime
 | Trigger | Workflow | What happens |
 |---|---|---|
 | Pull request → `main` | `pr.yml` | API lint + tests, front-end build, Lambda tests, gitleaks, `terraform fmt`, `validate`, **`plan` for AWS and Azure posted as a PR comment** |
-| Merge / push to `main` | `deploy.yml` | `terraform apply` AWS → Azure, deploy API to Functions, build + deploy front end to SWA |
+| Merge / push to `main` | `deploy.yml` | `terraform apply` AWS → Azure, deploy API to Functions, build + upload front end to the Storage static website |
 | Manual | `destroy.yml` | `terraform destroy` Azure → AWS (type `destroy` to confirm) |
 
 ## How to deploy
@@ -136,14 +139,16 @@ terraform output github_variables
 - **Settings → Secrets and variables → Actions → Variables**: add every key printed by `github_variables`, plus:
   - `BUDGET_EMAIL` — where budget alerts go
   - `GA_MEASUREMENT_ID` — `G-XXXXXXXXXX`
-  - `CORS_ALLOWED_ORIGINS` — after the first deploy: `["https://<swa-host>","http://localhost:5173"]`
+  - `CORS_ALLOWED_ORIGINS` — after the first deploy: `["https://<account>.z1.web.core.windows.net","http://localhost:5173"]`
   - `CREATE_AZURE_BUDGET` — `false` only if your subscription type rejects budgets via API
 - **Settings → Environments**: create `production`.
 - **Settings → Branches**: protect `main` (require PR + passing checks).
 
 ### 3. First deploy
 Push to `main` (or run **Deploy** manually). The workflow summary shows the site URL.
-Then set `CORS_ALLOWED_ORIGINS` with that URL and re-run **Deploy** once so S3 accepts browser uploads.
+Then (a) set `CORS_ALLOWED_ORIGINS` with that URL and re-run **Deploy** so S3 accepts browser uploads, and
+(b) add the URL (with a trailing `/`) to `spa_redirect_uris` in `infra/bootstrap/terraform.tfvars` and run
+`terraform apply` there so Entra ID accepts the sign-in redirect.
 
 ### 4. Normal flow
 Branch → PR (checks + plan comment) → merge → automatic deploy.
@@ -161,7 +166,7 @@ cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://loc
 |---|---|
 | Azure + AWS accounts, budget alerts | Must exist before anything else (the assignment requires the alert first). Budgets are *also* in Terraform. |
 | `infra/bootstrap` (state storage account + S3 state bucket, GitHub OIDC app/federated credentials, AWS OIDC provider + role) | Chicken-and-egg: the pipeline needs these to authenticate and to store state. Still written in Terraform (local state), applied once by hand. |
-| Admin consent for the Graph permission `Application.ReadWrite.OwnedBy` | Granted during bootstrap by a tenant admin so the pipeline can create the app registrations it owns. |
+| Entra ID app registrations (SPA + API) — in `infra/bootstrap` | The subscription lives in the university tenant. Students may create app registrations, but cannot grant the tenant-admin consent the pipeline would need to manage them, so they are created by the student in bootstrap. |
 | GA4 property + web stream | Google Analytics has no Terraform support in our scope. |
 | GitHub repo variables, `production` environment, branch protection | Repository settings. |
 
@@ -169,7 +174,7 @@ cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://loc
 
 | Service | Pricing model | Expected cost |
 |---|---|---|
-| Static Web Apps | Free plan | $0 |
+| Storage static website | per GB stored / transferred | < $0.05 |
 | Azure Functions Flex Consumption | Free monthly grant (executions + GB-s) | $0 |
 | Cosmos DB | Free tier 1000 RU/s + 25 GB, capped at 1000 RU/s | $0 |
 | Key Vault | $0.03 / 10k operations | < $0.01 |
@@ -196,7 +201,7 @@ cd frontend && cp .env.example .env.local && npm i && npm run dev   # http://loc
 - Least-privilege IAM policy for the GitHub deploy role instead of `AdministratorAccess`.
 - OCR of the page photo (Rekognition/Textract) once a region offering it is allowed; dead-letter queue for failed events.
 - Staging environment with its own state and manual approval before production.
-- Custom domain + CSP headers on Static Web Apps.
+- Custom domain + CDN/Front Door with CSP headers in front of the static website.
 
 ## Clean-up
 

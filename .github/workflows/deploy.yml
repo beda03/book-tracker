@@ -28,6 +28,7 @@ env:
   TF_VAR_location: ${{ vars.AZURE_LOCATION }}
   TF_VAR_aws_state_bucket: ${{ vars.TF_STATE_BUCKET }}
   TF_VAR_budget_email: ${{ vars.BUDGET_EMAIL }}
+  TF_VAR_api_client_id: ${{ vars.API_CLIENT_ID }}
   TF_VAR_create_budget: ${{ vars.CREATE_AZURE_BUDGET || 'true' }}
 
 jobs:
@@ -39,10 +40,7 @@ jobs:
       resource_group: ${{ steps.out.outputs.resource_group }}
       function_app: ${{ steps.out.outputs.function_app }}
       api_base_url: ${{ steps.out.outputs.api_base_url }}
-      swa_name: ${{ steps.out.outputs.swa_name }}
-      tenant_id: ${{ steps.out.outputs.tenant_id }}
-      spa_client_id: ${{ steps.out.outputs.spa_client_id }}
-      api_scope: ${{ steps.out.outputs.api_scope }}
+      web_account: ${{ steps.out.outputs.web_account }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
@@ -55,7 +53,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
       - name: Apply AWS stack (S3, Lambda, SSM, IAM, budget)
         run: scripts/tf.sh aws apply
-      - name: Apply Azure stack (SWA, Functions, Cosmos, Key Vault, Entra)
+      - name: Apply Azure stack (website storage, Functions, Cosmos, Key Vault)
         run: scripts/tf.sh azure apply
       - name: Export non-secret outputs
         id: out
@@ -65,12 +63,9 @@ jobs:
             echo "resource_group=$(o resource_group)"
             echo "function_app=$(o function_app_name)"
             echo "api_base_url=$(o api_base_url)"
-            echo "swa_name=$(o static_web_app_name)"
-            echo "tenant_id=$(o tenant_id)"
-            echo "spa_client_id=$(o spa_client_id)"
-            echo "api_scope=$(o api_scope)"
+            echo "web_account=$(o web_storage_account)"
           } >> "$GITHUB_OUTPUT"
-          echo "### Deployed: $(o static_web_app_url)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Deployed: $(o web_url)" >> "$GITHUB_STEP_SUMMARY"
 
   api:
     name: Deploy API (Azure Functions)
@@ -97,7 +92,7 @@ jobs:
           sku: flexconsumption
 
   web:
-    name: Deploy front end (Static Web Apps)
+    name: Deploy front end (Storage static website)
     needs: infra
     runs-on: ubuntu-latest
     environment: production
@@ -109,9 +104,9 @@ jobs:
       - name: Build
         working-directory: frontend
         env:
-          VITE_TENANT_ID: ${{ needs.infra.outputs.tenant_id }}
-          VITE_SPA_CLIENT_ID: ${{ needs.infra.outputs.spa_client_id }}
-          VITE_API_SCOPE: ${{ needs.infra.outputs.api_scope }}
+          VITE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          VITE_SPA_CLIENT_ID: ${{ vars.SPA_CLIENT_ID }}
+          VITE_API_SCOPE: ${{ vars.API_SCOPE }}
           VITE_API_BASE_URL: ${{ needs.infra.outputs.api_base_url }}
           VITE_GA_ID: ${{ vars.GA_MEASUREMENT_ID }}
         run: npm ci && npm run build
@@ -120,19 +115,11 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Fetch SWA deployment token at runtime (never stored in GitHub)
-        id: swa
+      - name: Upload to the $web container (Entra ID auth, no account keys)
         run: |
-          token=$(az staticwebapp secrets list \
-            --name "${{ needs.infra.outputs.swa_name }}" \
-            --resource-group "${{ needs.infra.outputs.resource_group }}" \
-            --query properties.apiKey -o tsv)
-          echo "::add-mask::$token"
-          echo "token=$token" >> "$GITHUB_OUTPUT"
-      - uses: Azure/static-web-apps-deploy@v1
-        with:
-          azure_static_web_apps_api_token: ${{ steps.swa.outputs.token }}
-          action: upload
-          app_location: frontend/dist
-          skip_app_build: true
-          skip_api_build: true
+          az storage blob upload-batch \
+            --account-name "${{ needs.infra.outputs.web_account }}" \
+            --destination '$web' \
+            --source frontend/dist \
+            --overwrite \
+            --auth-mode login

@@ -9,15 +9,14 @@ variable "suffix" {
 }
 
 variable "location" {
-  description = "Region for everything except the Static Web App (must allow Flex Consumption + Cosmos free tier for your subscription)"
+  description = "Azure for Students only allows: germanywestcentral, switzerlandnorth, italynorth, belgiumcentral, denmarkeast"
   type        = string
-  default     = "swedencentral"
+  default     = "germanywestcentral"
 }
 
-variable "swa_location" {
-  description = "Static Web Apps Free is only available in some regions"
+variable "api_client_id" {
+  description = "Client ID of the API app registration (output of infra/bootstrap)"
   type        = string
-  default     = "westeurope"
 }
 
 variable "aws_state_bucket" {

@@ -27,8 +27,15 @@ variable "azure_subscription_id" {
 }
 
 variable "azure_location" {
-  type    = string
-  default = "swedencentral"
+  description = "Azure for Students only allows: germanywestcentral, switzerlandnorth, italynorth, belgiumcentral, denmarkeast"
+  type        = string
+  default     = "germanywestcentral"
+}
+
+variable "spa_redirect_uris" {
+  description = "Sign-in redirect URIs of the front end. After the first deploy add the website URL (with trailing slash) and re-apply."
+  type        = list(string)
+  default     = ["http://localhost:5173/"]
 }
 
 variable "aws_region" {

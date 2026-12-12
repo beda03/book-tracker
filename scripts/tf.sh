@@ -8,7 +8,7 @@ stack="$1"
 action="$2"
 dir="infra/$stack"
 
-# Optional list variable passed as a JSON string, e.g. ["https://x.azurestaticapps.net","http://localhost:5173"]
+# Optional list variable passed as a JSON string, e.g. ["https://x.z1.web.core.windows.net","http://localhost:5173"]
 if [ -n "${CORS_ALLOWED_ORIGINS:-}" ]; then
   export TF_VAR_cors_allowed_origins="$CORS_ALLOWED_ORIGINS"
 fi

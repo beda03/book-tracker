@@ -11,7 +11,7 @@ Kod, Terraform, workflow'lar ve README hazır. Aşağıdakiler hesap, şifre, on
   ```
 - [ ] Giriş yap: `az login` ve `aws configure` (AWS için admin yetkili bir IAM kullanıcısı aç, root'u kullanma)
 - [ ] AWS hesabın organizasyon tarafından yalnızca **eu-north-1** bölgesine kısıtlı; tüm AWS ayarlarında bu bölgeyi kullan
-- [ ] Azure'da kullanabildiğin bölgeyi kontrol et. Öğrenci hesapları bazı bölgelere kısıtlı olabilir. Varsayılan `swedencentral`, olmazsa `northeurope` veya `westeurope` dene.
+- [x] Azure for Students aboneliği okul hesabıyla açık; yalnızca germanywestcentral, switzerlandnorth, italynorth, belgiumcentral, denmarkeast bölgeleri izinli (projede germanywestcentral kullanılıyor)
 
 ## 2. GitHub reposu
 - [ ] GitHub'da yeni bir repo aç (örneğin `book-tracker`, public ya da hocayla paylaşılmış)
@@ -34,7 +34,7 @@ terraform init
 terraform apply
 terraform output github_variables
 ```
-- [ ] Graph izni (`Application.ReadWrite.OwnedBy`) için admin consent gerekiyor. Kendi tenant'ında Global Admin olduğun için Terraform bunu otomatik verir. Hata alırsan: Entra portal → App registrations → `github-actions-booktracker` → API permissions → **Grant admin consent**
+- [ ] Bootstrap, Microsoft girişi için iki uygulama kaydını da (SPA + API) senin hesabınla oluşturur; admin consent gerekmez
 
 ## 4. GitHub ayarları
 - [ ] **Settings → Secrets and variables → Actions → Variables** sekmesine (Secrets'a değil) şunları ekle:
@@ -52,6 +52,7 @@ terraform output github_variables
 - [ ] Hata alırsan log'u bana gönder, birlikte düzeltiriz. İlk denemede şunlar çıkabilir: bölge kısıtı, Cosmos free tier'ın aboneliğinde zaten kullanılıyor olması, Key Vault RBAC gecikmesi (yeniden çalıştırmak çoğu zaman yeterli).
 - [ ] Workflow özetinde site URL'si görünür. Şu variable'ı ekle:
   `CORS_ALLOWED_ORIGINS` = `["https://<site-adresi>","http://localhost:5173"]`
+- [ ] Aynı adresi (sonunda `/` ile) `infra/bootstrap/terraform.tfvars` içindeki `spa_redirect_uris` listesine ekle ve orada `terraform apply` çalıştır (Microsoft girişi için)
 - [ ] **Actions → Deploy → Run workflow** ile bir kez daha çalıştır (S3 CORS güncellenir)
 - [ ] Azure budget API'si aboneliğinde hata verirse `CREATE_AZURE_BUDGET` = `false` yap (portaldan kurduğun budget zaten yeterli)
 
