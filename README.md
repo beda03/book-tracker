@@ -5,7 +5,7 @@ reading progress, and **save passages they liked together with a photo of the pa
 lands in a private **AWS S3** bucket, which **triggers an AWS Lambda** that validates the image,
 writes a thumbnail back to S3 and calls back the **Azure API**, which updates the quote in **Cosmos DB**.
 
-> 🎬 **Demo video:** _TODO – add YouTube (unlisted) / Drive link_
+> 🎬 **Demo video:** [Watch on Google Drive](https://drive.google.com/file/d/1i7ApNutjewTt6r4e_H_DouxY94qi06Lv/view?usp=sharing) (5 min, English captions, no narration)
 > 🌐 **Live URL:** https://stbooktrackerwebbda26.z1.web.core.windows.net/ (destroyed after grading)
 
 ---
