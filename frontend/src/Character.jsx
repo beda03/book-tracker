@@ -27,21 +27,123 @@ function Tube({ id, hi, mid, lo }) {
   );
 }
 
-function Glider({ clip }) {
+/* ───────── the paraglider ─────────
+   A ram-air wing seen from slightly below and in front: an elliptical arc of
+   cells with their mouths open along the leading edge, shaded darker towards
+   the tips where it curves away, hung on fans of lines that meet at two risers
+   on the harness. Built once, in the same 40×60 frame as the pilot. */
+
+const WING = (() => {
+  const cx = 25; // a touch ahead of the pilot, as a flying wing sits
+  const cy = -8;
+  const RX = 72;
+  const RY = 76;
+  const MAX = 1.06; // half the arc, in radians (~61°)
+  const N = 23;
+  const f = (n) => Math.round(n * 100) / 100;
+  const thick = (a) => 16 * Math.sqrt(1 - 0.86 * (a / MAX) ** 2);
+  const outer = (a) => [cx + RX * Math.sin(a), cy - RY * Math.cos(a)];
+  const inner = (a) => [cx + (RX - thick(a)) * Math.sin(a), cy - (RY - thick(a)) * Math.cos(a)];
+  const at = (i) => -MAX + (2 * MAX * i) / N;
+  // a designed wing, not a rainbow: a teal centre panel, a cream band, coral
+  // wings and mustard tips
+  const design = (mid) => (mid < 2.5 ? '#6f9ea1' : mid < 4.5 ? '#f3e2bd' : mid < 9.5 ? '#e39272' : '#ddb35c');
+  const shade = (hex, k) => {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v * k)).join(',')})`;
+  };
+  const cells = [];
+  for (let i = 0; i < N; i++) {
+    const a = at(i);
+    const b = at(i + 1);
+    const m = (a + b) / 2;
+    const [o1, o2, i2, i1] = [outer(a), outer(b), inner(b), inner(a)];
+    const mid = Math.abs(i - (N - 1) / 2);
+    const base = design(mid);
+    // lit from the upper right: the right half a little brighter, tips falling into shade
+    const k = 0.72 + 0.28 * Math.cos(m * 1.15) + 0.05 * Math.sin(m);
+    const im = inner(m);
+    const tangent = (Math.atan2(i2[1] - i1[1], i2[0] - i1[0]) * 180) / Math.PI;
+    cells.push({
+      d: `M${f(o1[0])} ${f(o1[1])} L${f(o2[0])} ${f(o2[1])} L${f(i2[0])} ${f(i2[1])} L${f(i1[0])} ${f(i1[1])}Z`,
+      fill: shade(base, Math.min(1.04, k)),
+      mouth: { x: f(im[0] + Math.sin(m) * 0.9), y: f(im[1] - Math.cos(m) * 0.9), rx: f(Math.hypot(i2[0] - i1[0], i2[1] - i1[1]) * 0.44), r: f(tangent) },
+    });
+  }
+  const arc = (fn, from, to, steps = 40) =>
+    Array.from({ length: steps + 1 }, (_, j) => fn(from + ((to - from) * j) / steps)).map(([x, y]) => `${f(x)} ${f(y)}`);
+  const top = arc(outer, -MAX, MAX);
+  const bottom = arc(inner, MAX, -MAX);
+  const outline = `M${top.join(' L')} L${bottom.join(' L')}Z`;
+  // the nose: a thin, brighter strip of top surface along the leading edge
+  const nose = `M${arc(outer, -MAX, MAX).join(' L')}`;
+  const lip = `M${arc(inner, -MAX, MAX).join(' L')}`;
+  const ribs = Array.from({ length: N - 1 }, (_, j) => {
+    const a = at(j + 1);
+    const [o, n] = [outer(a), inner(a)];
+    return `M${f(o[0])} ${f(o[1])} L${f(n[0])} ${f(n[1])}`;
+  }).join(' ');
+  // lines: from every other rib on the lower surface down to the near riser
+  const riserL = [11.6, 23.5];
+  const riserR = [28.4, 23.5];
+  const lines = [];
+  for (let j = 1; j < N; j += 2) {
+    const a = at(j);
+    const n = inner(a);
+    const r = a < 0 ? riserL : riserR;
+    lines.push(`M${f(n[0])} ${f(n[1])} L${r[0]} ${r[1]}`);
+    // a second, cascaded set from just behind the leading edge
+    const o = outer(a);
+    const back = [n[0] + (o[0] - n[0]) * 0.55, n[1] + (o[1] - n[1]) * 0.55];
+    lines.push(`M${f(back[0])} ${f(back[1])} L${f((back[0] + r[0]) / 2 + (a < 0 ? -1 : 1))} ${f((back[1] + r[1]) / 2)} L${r[0]} ${r[1]}`);
+  }
+  const tipL = outer(-MAX * 0.93);
+  const tipR = outer(MAX * 0.93);
+  const brakes = `M${f(tipL[0])} ${f(tipL[1])} Q${f(tipL[0] + 10)} ${f(tipL[1] + 26)} 6.8 22.4 M${f(tipR[0])} ${f(tipR[1])} Q${f(tipR[0] - 8)} ${f(tipR[1] + 26)} 33.2 22.4`;
+  return { cells, outline, nose, lip, ribs, lines: lines.join(' '), brakes };
+})();
+
+function Glider({ id }) {
   return (
     <g className="glider">
-      <clipPath id={clip}>
-        <path d="M-14 -8 Q20 -46 54 -8 Q20 -28 -14 -8Z" />
-      </clipPath>
-      <path className="lines" d="M-11 -9 L10.5 23 M5 -21 L10.5 23 M35 -21 L29.5 23 M51 -9 L29.5 23" />
-      <g clipPath={`url(#${clip})`}>
-        <rect x="-16" y="-50" width="72" height="44" fill="#e8a586" />
-        <rect x="1" y="-50" width="12" height="44" fill="#e5c27e" />
-        <rect x="27" y="-50" width="12" height="44" fill="#e5c27e" />
-        <rect x="14" y="-50" width="12" height="44" fill="#86aeb0" />
-        <path d="M-14 -8 Q20 -46 54 -8 L54 -30 L-14 -30Z" fill="url(#gl-shine)" opacity=".35" />
+      <defs>
+        <linearGradient id={`${id}-sheen`} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="#fffaf0" stopOpacity=".55" />
+          <stop offset=".45" stopColor="#fffaf0" stopOpacity="0" />
+          <stop offset=".8" stopColor="#4a2e1c" stopOpacity="0" />
+          <stop offset="1" stopColor="#4a2e1c" stopOpacity=".28" />
+        </linearGradient>
+        <linearGradient id={`${id}-side`} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#3e2616" stopOpacity=".3" />
+          <stop offset=".3" stopColor="#3e2616" stopOpacity="0" />
+          <stop offset=".75" stopColor="#fff6e0" stopOpacity=".08" />
+          <stop offset="1" stopColor="#3e2616" stopOpacity=".24" />
+        </linearGradient>
+        <linearGradient id={`${id}-pod`} x1="0" x2="1" y1="0" y2="1">
+          <stop offset="0" stopColor="#7f98a3" />
+          <stop offset=".6" stopColor="#566f7b" />
+          <stop offset="1" stopColor="#3a4e58" />
+        </linearGradient>
+      </defs>
+      <g className="canopy">
+        {/* the shadow the wing throws on its own lines */}
+        <path d={WING.outline} fill="#3e2616" opacity=".14" transform="translate(-2.5 3)" />
+        {WING.cells.map((c) => <path key={c.d} d={c.d} fill={c.fill} />)}
+        <path d={WING.outline} fill={`url(#${id}-sheen)`} />
+        <path d={WING.outline} fill={`url(#${id}-side)`} />
+        <path d={WING.ribs} stroke="#5a3a24" strokeWidth=".35" opacity=".28" fill="none" />
+        {WING.cells.map((c) => (
+          <ellipse key={`m${c.d}`} cx={c.mouth.x} cy={c.mouth.y} rx={c.mouth.rx} ry="1.5" transform={`rotate(${c.mouth.r} ${c.mouth.x} ${c.mouth.y})`} fill="#3a2214" opacity=".5" />
+        ))}
+        <path d={WING.lip} fill="none" stroke="#4a2c1a" strokeWidth="1.1" opacity=".22" />
+        <path d={WING.nose} fill="none" stroke="#fff8ea" strokeWidth="1.3" opacity=".55" />
+        <path d={WING.outline} fill="none" stroke="#6b4228" strokeWidth=".5" strokeLinejoin="round" opacity=".55" />
       </g>
-      <path d="M-14 -8 Q20 -46 54 -8" fill="none" stroke="#7c4a28" strokeWidth="1" opacity=".5" />
+      <path className="lines" d={WING.lines} />
+      <path className="brakes" d={WING.brakes} />
+      <path className="risers" d="M11.6 23.5 L12.6 33 M28.4 23.5 L27.4 33" />
+      <path className="harness" d="M10.6 33 Q9.2 44 12.6 50.6 Q20 53.6 30.2 49.4 Q31.6 41 29.4 33 Q20 36 10.6 33Z" fill={`url(#${id}-pod)`} />
+      <path d="M11.8 36 Q12 45 14.6 49.4" fill="none" stroke="#fff" strokeWidth=".8" opacity=".22" />
     </g>
   );
 }
@@ -74,13 +176,10 @@ export default function Character({ ref }) {
               <stop offset="0" stopColor="#4a3022" />
               <stop offset="1" stopColor="#0f0806" />
             </radialGradient>
-            <linearGradient id="gl-shine" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0" stopColor="#fff" />
-              <stop offset="1" stopColor="#fff" stopOpacity="0" />
-            </linearGradient>
           </defs>
           <ellipse className="shadow" cx="20" cy="58.6" rx="10" ry="2" />
-          <Glider clip={g('clip')} />
+          <g className="rig">
+          <Glider id={g('wing')} />
 
           <g className="char-all">
             <g className="body-wrap">
@@ -135,6 +234,7 @@ export default function Character({ ref }) {
                 <ellipse cx="23.6" cy="13.6" rx="2.6" ry="1.4" fill="#fff" opacity=".2" transform="rotate(-18 23.6 13.6)" />
               </g>
             </g>
+          </g>
           </g>
         </svg>
       </div>

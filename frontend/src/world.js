@@ -65,8 +65,9 @@ export class World {
    * @param tracks   () => plank tracks, as for Walker
    * @param members  [{ spec, el }] from crewFor + their rendered elements
    */
-  constructor({ root, tracks, members }) {
+  constructor({ root, tracks, members, z = 0 }) {
     this.root = root;
+    this.z = z; // depth of the plank's front edge, where the crew walks
     this.tracks = tracks;
     this.members = members;
     this.walkers = [];
@@ -93,6 +94,7 @@ export class World {
       const reader = spec.role === 'reader' && this.stack(spec.shelf);
       const w = new Walker(el, {
         speed: 62,
+        z: reader ? 1 : this.z,
         tracks: reader ? () => this.seat(spec.shelf) : this.tracks,
       });
       w.busy = true; // never follows the pointer
