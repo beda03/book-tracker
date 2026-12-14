@@ -180,8 +180,28 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
 @keyframes drop-in { from { opacity: 0; transform: translateY(-10px) scale(0.98); } }
 
 /* ───────────── the shelves ───────────── */
-.library { position: relative; max-width: 1000px; margin: 3.2rem auto 1.5rem; padding: 0 8px; }
-.shelf { position: relative; margin-bottom: 58px; }
+.library {
+  --d: 66px; /* how deep a book is */
+  position: relative;
+  max-width: 1000px;
+  margin: 3.2rem auto 1.5rem;
+  padding: 0 8px;
+  /* a real camera: everything with depth is projected from here. The pointer
+     moves it (--cam-x/--cam-y), so the books turn their covers and tops to you */
+  perspective: 1500px;
+  perspective-origin: calc(50% + var(--cam-x, 0px)) var(--cam-y, -170px);
+  transition: perspective-origin 0.9s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+.shelf { position: relative; margin-bottom: 58px; transform-style: preserve-3d; }
+.shelf * { transform-style: preserve-3d; }
+.shelf .tag, .shelf .tag *, .shelf svg, .shelf svg *, .shelf-cast, .shelf-cast * { transform-style: flat; }
+
+/* the hidden faces of a box, folded back from its front with real 3D transforms */
+.face { position: absolute; display: block; pointer-events: none; }
+.face.top { left: 0; right: 0; bottom: 100%; height: var(--d); transform-origin: 50% 100%; transform: rotateX(90deg); }
+.face.side { top: 0; bottom: 0; width: var(--d); }
+.face.r { left: 100%; transform-origin: 0 50%; transform: rotateY(90deg); }
+.face.l { right: 100%; transform-origin: 100% 50%; transform: rotateY(-90deg); }
 /* the long shadow the bookcase throws down and to the left, as if lit from the upper right:
    a flat silhouette, smeared diagonally by stacked drop-shadows (2+4+8+16+32+20 px) */
 .shelf-cast {
@@ -192,6 +212,8 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
   bottom: -110px;
   padding-left: 110px; /* room for the shadow, so the fade mask covers it */
   z-index: 0;
+  /* it falls on the wall behind the shelves, so it sits back there in depth */
+  transform: translateZ(calc(var(--d) * -1 - 34px));
   pointer-events: none;
   opacity: 0.24;
   /* darkest right behind the books, softening as it falls away */
@@ -218,19 +240,33 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
   padding: 0 18px;
 }
 .plank {
+  --pd: calc(var(--d) + 34px); /* the board reaches back to the wall */
   position: relative;
   z-index: 2;
   height: 15px;
-  border-radius: 2px 2px 3px 3px;
-  /* a lit top face, then the front edge darkening downwards */
-  background: linear-gradient(#e8c29b 0 3px, #d19e72 3px, #c08a5f 60%, #ad784e);
-  box-shadow: 0 2px 0 #9a6b45, 0 8px 12px -6px rgba(90, 60, 35, 0.4);
+  border-radius: 1px 1px 3px 3px;
+  /* the front edge, standing proud of the books */
+  transform: translateZ(16px);
+  background: linear-gradient(#dcb08a, #c8935f 45%, #b27c50);
+  box-shadow: 0 2px 0 #9a6b45, 0 9px 14px -6px rgba(90, 60, 35, 0.45);
 }
+.plank .face.top {
+  height: var(--pd);
+  /* lit from the front, the light fading as the board runs back to the wall,
+     with a soft grain and the darker band where the books stand */
+  background:
+    linear-gradient(to top, rgba(255, 240, 215, 0.4), transparent 18%, transparent 50%, rgba(80, 48, 24, 0.32)),
+    repeating-linear-gradient(90deg, rgba(120, 76, 40, 0.06) 0 2px, transparent 2px 23px, rgba(120, 76, 40, 0.05) 23px 24px, transparent 24px 61px),
+    #e2b98f;
+}
+.plank .face.side { width: var(--pd); }
+.plank .face.r { background: linear-gradient(90deg, #c08a5f, #9d6c45); }
+.plank .face.l { background: linear-gradient(90deg, #8a5c3a, #a87650); }
 .shelf-hint {
   position: absolute;
   left: 50%;
   top: 56px;
-  transform: translateX(-50%);
+  transform: translateX(-50%) translateZ(40px);
   z-index: 3;
   margin: 0;
   padding: 0.45rem 1rem;
@@ -251,10 +287,23 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
      a little contact shadow where it stands on the plank and a lit top edge */
   background:
     linear-gradient(to top, rgba(60, 32, 14, 0.3), transparent 20%),
-    linear-gradient(90deg, rgba(255, 246, 230, 0.22), transparent 26%, transparent 55%, rgba(60, 32, 14, 0.32)),
+    linear-gradient(90deg, rgba(60, 32, 14, 0.16), rgba(255, 246, 230, 0.2) 22%, transparent 48%, rgba(60, 32, 14, 0.24)),
     var(--c);
-  box-shadow: inset 0 3px 0 rgba(255, 246, 230, 0.35), -1.5px 0 3px rgba(60, 32, 14, 0.2);
+  box-shadow: inset 0 2px 0 rgba(255, 246, 230, 0.3);
 }
+/* the top: page edges between the two boards, darker towards the back */
+.spine .face.top, .deco-spine .face.top {
+  left: 1px;
+  right: 1px;
+  background:
+    linear-gradient(to top, transparent 30%, rgba(70, 40, 18, 0.28)),
+    linear-gradient(90deg, var(--c) 0 2px, transparent 2px calc(100% - 2px), var(--c) calc(100% - 2px)),
+    repeating-linear-gradient(90deg, #f7eedb 0 1px, #e6d6b6 1px 2px);
+}
+.spine .face.side, .deco-spine .face.side { top: 1px; }
+/* covers: the right one catches the light from the upper right, the left one is in shade */
+.spine .face.r, .deco-spine .face.r { background: linear-gradient(90deg, rgba(255, 244, 226, 0.14), rgba(60, 32, 14, 0.2)), var(--c); }
+.spine .face.l, .deco-spine .face.l { background: linear-gradient(90deg, rgba(40, 20, 8, 0.5), rgba(40, 20, 8, 0.3)), var(--c); }
 .spine::before, .spine::after, .deco-spine::before, .deco-spine::after {
   content: '';
   position: absolute;
@@ -271,7 +320,7 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
   transform-origin: bottom center;
   transition: transform 0.28s cubic-bezier(0.3, 1.5, 0.5, 1), filter 0.2s;
 }
-.spine.book:hover, .spine.book:focus-visible { transform: translateY(-9px); z-index: 5; filter: brightness(1.05); }
+.spine.book:hover, .spine.book:focus-visible { transform: translateY(-6px) translateZ(14px); z-index: 5; }
 .spine-title {
   position: absolute;
   inset: 17% 0 14%;
@@ -300,7 +349,7 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
   position: absolute;
   bottom: 100%;
   left: 50%;
-  transform: translate(calc(-50% + var(--shift, 0px)), -4px);
+  transform: translate(calc(-50% + var(--shift, 0px)), -4px) translateZ(80px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -320,11 +369,11 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
   transition: opacity 0.2s, transform 0.25s;
 }
 .tag small { color: var(--muted); font-size: 0.66rem; }
-.spine.book:hover .tag, .spine.book:focus-visible .tag { opacity: 1; transform: translate(calc(-50% + var(--shift, 0px)), -12px); }
+.spine.book:hover .tag, .spine.book:focus-visible .tag { opacity: 1; transform: translate(calc(-50% + var(--shift, 0px)), -12px) translateZ(80px); }
 .spine.tugging { animation: tug 0.2s ease-in-out infinite alternate; }
 @keyframes tug {
-  from { transform: translateY(-4px) rotate(-1.5deg); }
-  to { transform: translateY(-11px) rotate(2.5deg); }
+  from { transform: translateY(-4px) translateZ(8px) rotate(-1.5deg); }
+  to { transform: translateY(-9px) translateZ(22px) rotate(2.5deg); }
 }
 .spine.taken { visibility: hidden; }
 .spine.flying { position: fixed; z-index: 1000; margin: 0; pointer-events: none; box-shadow: 0 12px 30px rgba(74, 46, 28, 0.3); }
@@ -332,13 +381,18 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
 
 .deco.stack { display: flex; flex-direction: column; align-items: flex-start; flex: none; }
 .deco.stack span {
+  --d: 62px; /* lying down, a little shallower than the shelf */
+  position: relative;
   display: block;
   height: 13px;
   border-radius: 2px;
   background: linear-gradient(rgba(255, 246, 230, 0.28) 0 2px, transparent 2px, transparent 50%, rgba(60, 32, 14, 0.22)), var(--c);
   box-shadow: inset 6px 0 0 rgba(70, 40, 20, 0.1), -1px 1px 2px rgba(70, 40, 20, 0.1);
 }
-.deco.plant { flex: none; display: flex; align-items: flex-end; }
+.deco.plant { flex: none; display: flex; align-items: flex-end; transform: translateZ(-18px); }
+.deco.stack span .face.top { background: linear-gradient(to top, rgba(255, 244, 226, 0.25), rgba(60, 32, 14, 0.25)), var(--c); }
+.deco.stack span .face.r { background: linear-gradient(rgba(70, 40, 18, 0.15), transparent), repeating-linear-gradient(#f7eedb 0 1px, #e6d6b6 1px 2px); }
+.deco.stack span .face.l { background: linear-gradient(rgba(40, 20, 8, 0.4), rgba(40, 20, 8, 0.4)), var(--c); }
 .deco.plant svg { display: block; }
 
 /* ───────────── the little reader ───────────── */
@@ -400,22 +454,44 @@ main { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem 2rem; }
 .walker[data-pose='crouch'] .char-all, .walker[data-pose='land'] .char-all { transform: scale(1.1, 0.84); }
 .walker[data-pose='land'] .char-all { transition-duration: 0.08s; }
 
+/* the paraglider: packed behind the pilot on the ground, pulled up overhead on
+   the launch run, breathing a little in flight, deflating behind on landing */
+.rig { transform-origin: 25px -70px; transform: rotate(var(--swing, 0deg)); transition: transform 0.12s linear !important; }
+.walker:not([data-pose='glide']):not([data-pose='land']) .rig { transform: none; }
 .glider {
   opacity: 0;
-  transform: translateY(18px) scale(0.15);
-  transform-origin: 20px 28px;
-  transition: opacity 0.25s, transform 0.4s cubic-bezier(0.3, 1.5, 0.5, 1) !important;
+  transform: translate(-18px, 46px) rotate(-80deg) scale(0.5, 0.3);
+  transform-origin: 20px 33px;
+  transition: opacity 0.35s 0.12s, transform 0.5s cubic-bezier(0.5, 0, 0.7, 0.4) !important;
 }
-.glider .lines { stroke: rgba(74, 46, 28, 0.55); stroke-width: 0.6; fill: none; }
-.walker[data-pose='glide'] .glider { opacity: 1; transform: none; }
-.walker[data-pose='glide'] .shadow { opacity: 0; }
-.walker[data-pose='glide'] .arm-b { transform: rotate(158deg); }
-.walker[data-pose='glide'] .arm-f { transform: rotate(-158deg); }
-.walker[data-pose='glide'] .leg-l { animation: dangle 1.1s ease-in-out infinite alternate; }
-.walker[data-pose='glide'] .leg-r { animation: dangle 1.1s ease-in-out infinite alternate-reverse; }
-.walker[data-pose='glide'] .walker-flip { animation: sway 1.6s ease-in-out infinite alternate; transform-origin: 50% -30px; }
-@keyframes dangle { from { transform: rotate(-12deg); } to { transform: rotate(14deg); } }
-@keyframes sway { from { transform: scaleX(var(--face, 1)) rotate(-5deg); } to { transform: scaleX(var(--face, 1)) rotate(5deg); } }
+.glider .lines { stroke: rgba(70, 44, 28, 0.5); stroke-width: 0.34; fill: none; }
+.glider .brakes { stroke: rgba(70, 44, 28, 0.38); stroke-width: 0.3; fill: none; }
+.glider .risers { stroke: #6b4a2e; stroke-width: 0.95; stroke-linecap: round; fill: none; }
+.glider .canopy { transform-origin: 25px -50px; }
+.walker[data-pose='launch'] .glider { opacity: 1; animation: inflate 0.62s cubic-bezier(0.35, 0, 0.3, 1) forwards; }
+.walker[data-pose='glide'] .glider { opacity: 1; transform: none; transition: none !important; }
+.walker[data-pose='glide'] .canopy { animation: wing-breathe 2.2s ease-in-out infinite alternate; }
+.walker[data-pose='land'] .glider { opacity: 0; transform: translate(-30px, 26px) rotate(-62deg) scale(0.9, 0.35); }
+@keyframes inflate {
+  0% { opacity: 0.4; transform: translate(-24px, 46px) rotate(-86deg) scale(0.6, 0.25); }
+  45% { opacity: 1; transform: translate(-12px, 14px) rotate(-42deg) scale(0.86, 0.7); }
+  80% { transform: translate(-1px, 0) rotate(-4deg) scale(1.02, 1.04); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes wing-breathe { from { transform: scale(1, 1); } to { transform: scale(0.985, 1.035) translateY(-0.6px); } }
+
+.walker[data-pose='launch'] .char-all { transform: rotate(13deg); }
+.walker[data-pose='launch'] .leg-l { animation: swing 0.18s ease-in-out infinite alternate; }
+.walker[data-pose='launch'] .leg-r { animation: swing 0.18s ease-in-out infinite alternate-reverse; }
+.walker[data-pose='launch'] .arm-b { transform: rotate(128deg); }
+.walker[data-pose='launch'] .arm-f { transform: rotate(-128deg); }
+.walker[data-pose='glide'] .shadow, .walker[data-pose='launch'] .shadow { opacity: 0; }
+/* sitting in the harness, hands on the brake toggles */
+.walker[data-pose='glide'] .arm-b { transform: rotate(150deg); }
+.walker[data-pose='glide'] .arm-f { transform: rotate(-150deg); }
+.walker[data-pose='glide'] .leg-l { animation: seated 1.3s ease-in-out infinite alternate; }
+.walker[data-pose='glide'] .leg-r { animation: seated 1.3s ease-in-out infinite alternate-reverse; }
+@keyframes seated { from { transform: rotate(-70deg); } to { transform: rotate(-56deg); } }
 
 /* ───────────── the crew ───────────── */
 .walker.reader-hero { z-index: 22; filter: drop-shadow(-5px 4px 2px rgba(107, 74, 46, 0.16)); }

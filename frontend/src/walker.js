@@ -18,7 +18,8 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const easeInOut = (k) => 0.5 - Math.cos(Math.PI * k) / 2;
 
 export class Walker {
-  constructor(el, { tracks, speed = 150 } = {}) {
+  constructor(el, { tracks, speed = 150, z = 0 } = {}) {
+    this.z = z; // depth in the 3D shelf scene: the front edge of the plank
     this.el = el;
     this.getTracks = tracks;
     this.speed = speed;
@@ -84,7 +85,7 @@ export class Walker {
   }
 
   render() {
-    this.el.style.transform = `translate3d(${this.x - CHAR_W / 2}px, ${this.y - CHAR_H}px, 0)`;
+    this.el.style.transform = `translate3d(${this.x - CHAR_W / 2}px, ${this.y - CHAR_H}px, ${this.z}px)`;
   }
 
   tick(dt, now) {
@@ -162,40 +163,79 @@ export class Walker {
     });
   }
 
-  /** Paraglide onto another track; `from` lets an entrance start mid-air. */
+  /**
+   * Paraglide onto another track; `from` lets an entrance start mid-air.
+   * On the ground the wing is first pulled up overhead while the pilot runs a
+   * few steps; in the air the pilot swings under it like a pendulum, lagging
+   * when the wing speeds up and swinging ahead as it flares to land.
+   */
   glideTo(track, x, from) {
     const t = this.tracks()[track];
     if (!t) return Promise.resolve();
-    const x0 = from?.x ?? this.x;
-    const y0 = from?.y ?? this.y;
     const x1 = clamp(x, t.x0, t.x1);
     const y1 = t.y;
-    // Control point above the higher end: rise a little, then sail down onto the plank.
-    const cx = (x0 + x1) / 2;
-    const cy = Math.min(y0, y1) - (y1 < y0 ? 110 : 60);
-    const dur = clamp(Math.hypot(x1 - x0, y1 - y0) / 200, 1.1, 2.4);
-    const takeoff = from ? 0 : 0.18;
-    const land = 0.3;
+    const launch = from ? 0 : 0.62;
+    const land = 0.42;
+    let x0 = from?.x ?? this.x;
+    let y0 = from?.y ?? this.y;
+    let cx = 0;
+    let cy = 0;
+    let dur = 0;
+    const aim = () => {
+      // control point above the higher end: rise a little, then sail down onto the plank
+      cx = (x0 + x1) / 2;
+      cy = Math.min(y0, y1) - (y1 < y0 ? 110 : 60);
+      dur = clamp(Math.hypot(x1 - x0, y1 - y0) / 190, 1.2, 2.6);
+    };
+    aim();
+    const dir = Math.sign(x1 - x0) || this.facing;
+    this.face(dir);
+    this.setPose(from ? 'glide' : 'launch');
     let e = 0;
-    this.face(Math.sign(x1 - x0) || this.facing);
-    this.setPose(from ? 'glide' : 'crouch');
+    let vx = null;
+    let swing = 0;
+    let aimed = !!from;
+    const setSwing = (deg) => this.el.style.setProperty('--swing', `${deg.toFixed(2)}deg`);
+    setSwing(0);
     return this.run((dt) => {
       e += dt;
-      if (e < takeoff) return false;
-      const k = Math.min(1, (e - takeoff) / dur);
+      if (e < launch) {
+        // a few running steps while the wing rises behind
+        const k = e / launch;
+        this.x += dir * dt * 70 * k;
+        return false;
+      }
+      if (!aimed) {
+        aimed = true;
+        x0 = this.x;
+        y0 = this.y;
+        aim();
+      }
+      const k = Math.min(1, (e - launch) / dur);
       if (k < 1) {
         this.setPose('glide');
         const s = easeInOut(k);
         const u = 1 - s;
-        this.x = u * u * x0 + 2 * u * s * cx + s * s * x1;
-        this.y = u * u * y0 + 2 * u * s * cy + s * s * y1;
+        const nx = u * u * x0 + 2 * u * s * cx + s * s * x1;
+        const ny = u * u * y0 + 2 * u * s * cy + s * s * y1;
+        // pendulum: the pilot lags behind the wing's acceleration (local frame: + is forward)
+        const v = (nx - this.x) / Math.max(dt, 1e-3);
+        const acc = vx == null ? 0 : (v - vx) / Math.max(dt, 1e-3);
+        vx = v;
+        const target = clamp(acc * dir * 0.028, -16, 16);
+        swing += (target - swing) * Math.min(1, dt * 5);
+        setSwing(swing);
+        this.x = nx;
+        this.y = ny;
         return false;
       }
       this.track = track;
       this.x = x1;
       this.y = y1;
+      swing += (0 - swing) * Math.min(1, dt * 8);
+      setSwing(swing);
       this.setPose('land');
-      return e >= takeoff + dur + land;
+      return e >= launch + dur + land;
     });
   }
 

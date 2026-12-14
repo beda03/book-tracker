@@ -6,6 +6,7 @@ import { Walker, prefersReducedMotion } from './walker.js';
 // matte, opaque pastels
 const PALETTE = ['#d6825f', '#d4a24c', '#5f8e91', '#b9714f', '#d9b062', '#527488', '#a9634a', '#cf8a66', '#6b849b'];
 const GAP = 3;
+export const PLANK_Z = 16; // the plank's front edge sits this far in front of the spines
 const SIDE_PAD = 18;
 
 export const hash = (s) => [...String(s)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7);
@@ -86,6 +87,16 @@ function layout(books, width, minShelves) {
   });
 }
 
+// The other faces of a book: real 3D faces, folded back from the spine with
+// CSS transforms, so the camera sees the page edges on top and the covers.
+const Faces = ({ top = true, sides = 'rl' }) => (
+  <>
+    {top && <i className="face top" />}
+    {sides.includes('r') && <i className="face side r" />}
+    {sides.includes('l') && <i className="face side l" />}
+  </>
+);
+
 function Decor({ item }) {
   if (item.kind === 'plant') {
     return (
@@ -103,10 +114,10 @@ function Decor({ item }) {
   if (item.kind === 'stack') {
     return (
       <div className="deco stack" style={{ width: item.w }}>
-        <span style={{ '--c': '#5f8e91', width: 66 }} />
-        <span style={{ '--c': '#d4a24c', width: 74, marginLeft: -4 }} />
-        <span style={{ '--c': '#d6825f', width: 70 }} />
-        <span style={{ '--c': '#527488', width: 76, marginLeft: -2 }} />
+        <span style={{ '--c': '#5f8e91', width: 66 }}><Faces /></span>
+        <span style={{ '--c': '#d4a24c', width: 74, marginLeft: -4 }}><Faces /></span>
+        <span style={{ '--c': '#d6825f', width: 70 }}><Faces /></span>
+        <span style={{ '--c': '#527488', width: 76, marginLeft: -2 }}><Faces /></span>
       </div>
     );
   }
@@ -114,7 +125,9 @@ function Decor({ item }) {
     <div
       className={`deco deco-spine${item.lean ? ' lean' : ''}`}
       style={{ width: item.w, height: item.h, '--c': item.c }}
-    />
+    >
+      <Faces />
+    </div>
   );
 }
 
@@ -173,24 +186,32 @@ export default function Bookshelf({ books, onOpen, openId, minShelves = 3, empty
   const shelves = useMemo(() => layout(books ?? [], width, minShelves), [books, width, minShelves]);
   const crew = useMemo(() => crewFor(shelves.length), [shelves.length]);
 
-  // Where the planks are, in shelf-container coordinates.
+  // Where the planks are, in shelf-container coordinates. Read from the layout
+  // (offsets), not the screen: the 3D projection must not move the tracks.
   useLayoutEffect(() => {
     const root = rootRef.current;
-    const box = root.getBoundingClientRect();
     tracks.current = [...root.querySelectorAll('.plank')].map((p) => {
-      const r = p.getBoundingClientRect();
-      return { y: r.top - box.top + 6, x0: r.left - box.left + 26, x1: r.right - box.left - 26 };
+      const shelf = p.offsetParent;
+      const top = shelf.offsetTop + p.offsetTop;
+      const left = shelf.offsetLeft + p.offsetLeft;
+      return { y: top + 3, x0: left + 26, x1: left + p.offsetWidth - 26 };
     });
   }, [shelves]);
 
   useEffect(() => {
-    const w = new Walker(charRef.current, { tracks: () => tracks.current });
+    const w = new Walker(charRef.current, { tracks: () => tracks.current, z: PLANK_Z + 1 });
     walker.current = w;
     const last = tracks.current.length - 1;
     w.place(last, (tracks.current[last]?.x0 ?? 0) + 60);
+    const root = rootRef.current;
     const move = (e) => {
-      const r = rootRef.current.getBoundingClientRect();
+      const r = root.getBoundingClientRect();
       w.setPointer({ x: e.clientX - r.left, y: e.clientY - r.top });
+      // the camera drifts with the pointer: you look around the shelves
+      const mx = e.clientX / innerWidth - 0.5;
+      const my = e.clientY / innerHeight;
+      root.style.setProperty('--cam-x', `${Math.round(mx * 560)}px`);
+      root.style.setProperty('--cam-y', `${Math.round(-260 + my * 260)}px`);
     };
     const leave = () => w.setPointer(null);
     window.addEventListener('pointermove', move);
@@ -210,6 +231,7 @@ export default function Bookshelf({ books, onOpen, openId, minShelves = 3, empty
     const wld = new World({
       root: rootRef.current,
       tracks: () => tracks.current,
+      z: PLANK_Z + 1,
       members: crew.map((spec) => ({ spec, el: crewEls.current.get(spec.key) })).filter((m) => m.el),
     });
     world.current = wld;
@@ -320,6 +342,7 @@ export default function Bookshelf({ books, onOpen, openId, minShelves = 3, empty
                   onFocus={(e) => fitTag(e.currentTarget)}
                   aria-label={`${b.title} by ${b.author}, ${pct}% read`}
                 >
+                  <Faces />
                   <span className="spine-title">{b.title}</span>
                   {b.status !== 'finished' && pct > 0 && <i className="ribbon" />}
                   <span className="tag">
@@ -331,7 +354,11 @@ export default function Bookshelf({ books, onOpen, openId, minShelves = 3, empty
             })}
             {shelf.after.map((d) => <Decor key={d.key} item={d} />)}
           </div>
-          <div className="plank" />
+          <div className="plank">
+            <i className="face top" />
+            <i className="face side r" />
+            <i className="face side l" />
+          </div>
           {i === 0 && noBooks && emptyHint && <p className="shelf-hint">{emptyHint}</p>}
         </div>
       ))}
